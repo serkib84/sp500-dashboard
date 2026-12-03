@@ -4,7 +4,11 @@ on:
   schedule:
     - cron: "17 7-21 * * 1-5"  # Mo-Fr stündlich 07:00-21:00 UTC (deutsche Morgen- bis US-Handelszeit)
     - cron: "30 22 * * 1-5"   # Mo-Fr 22:30 UTC, nach US-Börsenschluss
-  workflow_dispatch:           # manueller Start-Button
+  workflow_dispatch:           # manueller Start-Button / externer Auslöser
+    inputs:
+      investor:
+        description: "Investor-Dashboard neu berechnen (true/false)"
+        default: "true"
 
 permissions:
   contents: read
@@ -18,7 +22,9 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
+    env:
+      DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - run: ls -la   # zeigt, welche Dateien im Repo liegen
@@ -29,12 +35,23 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python sp500_dashboard.py --html --out=public/index.html
       - name: Investor-Dashboard neu bauen (täglich nach Börsenschluss und bei manuellem Start)
-        if: github.event_name != 'schedule' || github.event.schedule == '30 22 * * 1-5'
+        if: (github.event_name == 'workflow_dispatch' && github.event.inputs.investor != 'false') || github.event.schedule == '30 22 * * 1-5'
         run: python investor_dashboard.py --out=public/investor.html
-      - name: Investor-Dashboard vom letzten Stand übernehmen (stündliche Läufe)
-        if: github.event_name == 'schedule' && github.event.schedule != '30 22 * * 1-5'
+      - name: Swing-Dashboard neu bauen
+        id: swing
+        if: (github.event_name == 'workflow_dispatch' && github.event.inputs.investor != 'false') || github.event.schedule == '30 22 * * 1-5'
+        continue-on-error: true
+        run: python swing_dashboard.py --out=public/swing.html
+      - name: Swing-Dashboard vom letzten Stand übernehmen (falls Neuaufbau fehlschlug)
+        if: steps.swing.outcome == 'failure'
         run: |
-          for f in investor.html investor.csv; do
+          for f in swing.html swing.csv; do
+            curl -fsSL "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/$f" -o "public/$f" || true
+          done
+      - name: Investor-Dashboard vom letzten Stand übernehmen (stündliche Läufe)
+        if: github.event.inputs.investor == 'false' || (github.event_name == 'schedule' && github.event.schedule != '30 22 * * 1-5')
+        run: |
+          for f in investor.html investor.csv swing.html swing.csv; do
             curl -fsSL "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/$f" -o "public/$f" || true
           done
       - run: ls -la public
