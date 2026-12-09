@@ -45,13 +45,13 @@ jobs:
       - name: Swing-Dashboard vom letzten Stand übernehmen (falls Neuaufbau fehlschlug)
         if: steps.swing.outcome == 'failure'
         run: |
-          for f in swing.html swing.csv; do
+          for f in swing.html swing.csv swing_state.json; do
             curl -fsSL "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/$f" -o "public/$f" || true
           done
       - name: Investor-Dashboard vom letzten Stand übernehmen (stündliche Läufe)
         if: github.event.inputs.investor == 'false' || (github.event_name == 'schedule' && github.event.schedule != '30 22 * * 1-5')
         run: |
-          for f in investor.html investor.csv swing.html swing.csv; do
+          for f in investor.html investor.csv swing.html swing.csv swing_state.json; do
             curl -fsSL "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/$f" -o "public/$f" || true
           done
       - run: ls -la public
