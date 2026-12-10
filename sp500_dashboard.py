@@ -19,6 +19,8 @@ import pandas as pd
 import requests
 import yfinance as yf
 
+import investor_dashboard as inv  # gemeinsame Datenfunktionen inkl. Ersatzquellen für FRED
+
 GRUEN, GELB, ROT = 1, 0, -1
 SYMBOL = {GRUEN: "🟢", GELB: "🟡", ROT: "🔴"}
 UA = {"User-Agent": "Mozilla/5.0"}
@@ -107,15 +109,22 @@ def breite_etf():
         "relativ zu SPY; im Abschwung kein Breitenbeleg")
 
 
+def _fr(c):
+    s = inv.fr(c)
+    if s is None:
+        raise RuntimeError("keine Daten")
+    return s
+
+
 @sicher
 def kreditspread():
     try:
-        s = fred("BAMLH0A0HYM2")
+        s = _fr("BAMLH0A0HYM2")
     except Exception:
         # Ersatz über Yahoo: HYG/IEF fällt, wenn sich Kreditspreads ausweiten
         r = (kurs("HYG", "6mo") / kurs("IEF", "6mo")).dropna()
         chg = r.iloc[-1] / r.iloc[-21] - 1
-        a = GRUEN if chg >= 0 else GELB if chg > -0.01 else ROT
+        a = GRUEN if chg >= -0.005 else GELB if chg >= -0.02 else ROT
         add("High-Yield-Spread (Ersatz)", f"HYG/IEF {chg:+.1%} in 20 Tagen", a,
             "fällt = Spreads weiten sich aus (FRED nicht erreichbar)")
         return
@@ -146,8 +155,9 @@ def zinsen():
 @sicher
 def zinskurve():
     try:
-        k = fred("T10Y2Y").iloc[-1]
-        name, hint = "Zinskurve 10y-2y", "<0 = invertiert"
+        k = _fr("T10Y2Y").iloc[-1]
+        name, hint = (("Zinskurve 10y-5y (Ersatz)", "<0 = invertiert (Ersatz über Yahoo)") if inv.S.get("kurve5")
+                      else ("Zinskurve 10y-2y", "<0 = invertiert"))
     except Exception:
         # Ersatz über Yahoo: 10y minus 5y
         k = kurs("^TNX", "1mo").iloc[-1] - kurs("^FVX", "1mo").iloc[-1]
@@ -159,8 +169,8 @@ def zinskurve():
 @sicher
 def zinserwartung():
     """Neutrale Info-Kachel (keine Ampel): 2y-Rendite vs. effektiver Leitzins."""
-    y2 = fred("DGS2").iloc[-1]
-    ff = fred("DFF").iloc[-1]
+    y2 = _fr("DGS2").iloc[-1]
+    ff = _fr("DFF").iloc[-1]
     d = y2 - ff
     if d < -0.25:
         hint = "2y unter Leitzins: Markt preist Zinssenkungen ein"
@@ -718,6 +728,10 @@ if __name__ == "__main__":
     trend()
     volatilitaet()
     breite_etf()
+    try:
+        inv.vorladen()  # FRED parallel laden, bei Ausfall Ersatz (Treasury.gov, NY Fed, Yahoo)
+    except Exception:
+        pass
     kreditspread()
     zinsen()
     zinskurve()
