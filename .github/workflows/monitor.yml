@@ -2,7 +2,7 @@ name: Swing-Monitor
 
 on:
   schedule:
-    - cron: "*/15 13-21 * * 1-5"   # Mo-Fr alle 15 Minuten; das Skript prüft selbst, ob die US-Börse offen ist
+    - cron: "3,18,33,48 13-21 * * 1-5"   # Mo-Fr alle 15 Minuten (versetzt, um Lastspitzen bei GitHub zu meiden); das Skript prüft selbst, ob die US-Börse offen ist
   workflow_dispatch:                # manueller Start sendet eine Testnachricht
 
 concurrency:
