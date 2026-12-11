@@ -83,6 +83,15 @@ def laden():
     S["ATR"] = tr.ewm(alpha=1 / 14, adjust=False).mean()
 
 
+def fng():
+    h = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+         "Accept": "application/json, text/plain, */*", "Origin": "https://edition.cnn.com", "Referer": "https://edition.cnn.com/"}
+    r = requests.get("https://production.dataviz.cnn.io/index/fearandgreed/graphdata", headers=h, timeout=(5, 15))
+    r.raise_for_status()
+    f = r.json()["fear_and_greed"]
+    return float(f["score"]), f["rating"]
+
+
 @inv.schritt
 def markt():
     C = S["C"]
@@ -121,6 +130,17 @@ def markt():
     lr = np.log(spx).diff()
     rows.append(zeile("VIX / Ø 3 Monate", f"{vix:.1f} / {v.rolling(63).mean().iloc[-1]:.1f}",
                       "Realisierte Vola 10/20/60 T: " + " / ".join(f"{lr.iloc[-n:].std() * np.sqrt(252) * 100:.1f} %" for n in (10, 20, 60))))
+    try:  # Sentiment: nur Kontext, kein Filter
+        sc, rt_ = fng()
+        txt = "Gier: nicht nachjagen, Positionsgröße prüfen" if sc > 80 else "Angst: Selektivität erhöhen, bevorzugt A-Setups" if sc < 20 else "neutral bis moderat"
+        rows.append(zeile("Sentiment: CNN Fear & Greed", f"{sc:.0f} ({rt_})", txt + " – Kontext, kein Filter"))
+    except Exception as e:
+        FEHLER.append(f"Fear & Greed: {type(e).__name__}")
+    try:
+        v3 = inv.hist("^VIX3M", "6mo").iloc[-1]
+        rows.append(zeile("VIX-Terminstruktur (VIX/VIX3M)", f"{vix / v3:.2f}", ">1 = Backwardation (Stress), <1 = normal (Contango)"))
+    except Exception as e:
+        FEHLER.append(f"VIX3M: {type(e).__name__}")
     for k, n in (("DGS10", "Rendite 10J"), ("DGS2", "Rendite 2J"), ("DGS30", "Rendite 30J"), ("T10Y2Y", "Zinskurve 10J−2J")):
         s = inv.fr(k)
         if s is not None:
@@ -276,21 +296,24 @@ def screen():
     s1, s3, s6 = (sec.map(S["sekperf"][k]) for k in ("1M", "3M", "6M"))
     avgv = S["V"].rolling(20).mean().iloc[-1]
     rsl = C.div(spx, axis=0)
+    ext = (last - m20) / S["ATR"].iloc[-1].reindex(C.columns)  # Überdehnung: Abstand zum SMA 20 in ATR
+    m121 = (C.iloc[-22] / C.iloc[-253] - 1) * 100  # 12-1-Monats-Momentum
+    x121 = (spx.iloc[-22] / spx.iloc[-253] - 1) * 100
     rsi = inv.rsi(C).iloc[-1]
     added = pd.to_datetime(S["tab"]["Date added"], errors="coerce").reindex(C.columns)
     subs = {"Liquidität (≥1 Mio. Aktien oder ≥20 Mio. USD)": (avgv >= 1e6) | (avgv * last >= 2e7),
             "Indexaufnahme > 10 Handelstage": ~(added > pd.Timestamp.now() - pd.Timedelta(days=14)),
             "Kurs > SMA 20": last > m20, "Kurs > SMA 50": last > m50, "Kurs > SMA 200": last > m200,
             "SMA 20 > SMA 50": m20 > m50, "SMA 50 > SMA 200": m50 > m200, "SMA 20 steigend": m20 > m20b,
-            "RSI(14) 40–75": rsi.between(40, 75), "≤ 15 % unter 52W-Hoch": last >= 0.85 * C.rolling(252).max().iloc[-1],
+            "RSI(14) 40–75": rsi.between(40, 75), "Nicht überdehnt (≤ 3 ATR über SMA 20)": ext <= 3.0, "≤ 15 % unter 52W-Hoch": last >= 0.85 * C.rolling(252).max().iloc[-1],
             "1M-Perf. > Sektor": r1 > s1, "3M-Perf. > Sektor": r3 > s3, "3M-Perf. > S&P": r3 > xs[63],
             "6M-Perf. > Sektor": r6 > s6, "6M-Perf. > S&P": r6 > xs[126],
             "RS-Linie steigend/nah 52W-Hoch": (rsl.iloc[-1] >= 0.95 * rsl.rolling(252).max().iloc[-1]) | (rsl.iloc[-1] > rsl.iloc[-21]),
             "Oberes Drittel im Sektor (3M & 6M)": (r3.groupby(sec).rank(pct=True) >= 0.67) & (r6.groupby(sec).rank(pct=True) >= 0.67)}
     frac = sum(v.astype(int) for v in subs.values()) / len(subs)
     S["trichter"] = [("S&P-500-Aktien mit Kursdaten", len(C.columns))] + [(k, int(v.sum())) for k, v in subs.items()] + [("Alle Kriterien erfüllt", int((frac == 1).sum()))]
-    hard = subs["Liquidität (≥1 Mio. Aktien oder ≥20 Mio. USD)"] & subs["Indexaufnahme > 10 Handelstage"]
-    rsr = ((r1 - s1) + (r3 - s3) + (r6 - s6) + (r3 - xs[63]) + (r6 - xs[126])).rank(pct=True)
+    hard = subs["Liquidität (≥1 Mio. Aktien oder ≥20 Mio. USD)"] & subs["Indexaufnahme > 10 Handelstage"] & subs["Nicht überdehnt (≤ 3 ATR über SMA 20)"]
+    rsr = ((r1 - s1) + (r3 - s3) + (r6 - s6) + (r3 - xs[63]) + (r6 - xs[126]) + (m121 - x121)).rank(pct=True)
     pool = pd.DataFrame({"f": frac, "r": rsr})[hard & (frac >= 0.9)].sort_values(["f", "r"], ascending=False).head(60)
     status = S.get("status", ("Y", ""))[0]
     sc = S["sek"]["Score"]
@@ -302,7 +325,7 @@ def screen():
         pl = plan(t, su, cfg) if su else None
         if pl:
             kand.append(dict(t=t, su=su, pl=pl, f=pool.loc[t, "f"], rr=pool.loc[t, "r"], sec=sec[t], top=st, price=c.iloc[-1], chg=(c.iloc[-1] / c.iloc[-2] - 1) * 100,
-                             vr=v.iloc[-1] / v.rolling(20).mean().iloc[-1], rsi=rsi[t], r1=r1[t] - s1[t], r3=r3[t] - s3[t], r6=r6[t] - s6[t], name=S["tab"].loc[t, "Security"],
+                             vr=v.iloc[-1] / v.rolling(20).mean().iloc[-1], rsi=rsi[t], ext=ext[t], m121=m121[t], r1=r1[t] - s1[t], r3=r3[t] - s3[t], r6=r6[t] - s6[t], name=S["tab"].loc[t, "Security"],
                              ch=c.iloc[-120:], m20=c.rolling(20).mean().iloc[-120:], m50=c.rolling(50).mean().iloc[-120:], m200=c.rolling(200).mean().iloc[-120:]))
     with ThreadPoolExecutor(max_workers=8) as ex:
         for k, i in zip(kand, ex.map(info, [k["t"] for k in kand])):
@@ -483,7 +506,7 @@ def render():
         xd = f"{e['exdiv']:%d.%m.%Y}" if e["exdiv"] is not None else "n/a"
         news = "".join(f'<li><a href="{esc(u)}" target="_blank" rel="noopener">{esc(t)}</a></li>' for t, u in e["news"]) or "<li>keine Schlagzeile verfügbar</li>"
         cards += (f'<div class="box sc"><b>{esc(k["t"])}</b> {esc(k["name"])} · {esc(k["sec"])} <span class="cls c{k["cls"][0]}">{esc(k["cls"])}</span> Score {k["score"]:.0f}'
-                  f'<div class="i">Kurs {k["price"]:.2f} ({k["chg"]:+.1f} %) · Volumen {k["vr"]:.1f}× Ø · RSI {k["rsi"]:.0f} · RS vs. Sektor 1/3/6 M: {k["r1"]:+.0f}/{k["r3"]:+.0f}/{k["r6"]:+.0f} PP</div>'
+                  f'<div class="i">Kurs {k["price"]:.2f} ({k["chg"]:+.1f} %) · Volumen {k["vr"]:.1f}× Ø · RSI {k["rsi"]:.0f} · Abstand SMA 20 {k["ext"]:.1f} ATR · 12−1M {k["m121"]:+.0f} % · RS vs. Sektor 1/3/6 M: {k["r1"]:+.0f}/{k["r3"]:+.0f}/{k["r6"]:+.0f} PP</div>'
                   f'<p style="margin:6px 0;font-size:.88rem"><b>{esc(su["typ"])}</b> ({esc(k["state"])}): {esc(su["text"])}</p>'
                   f'<div class="kv"><span>Einstieg</span><b>{su["entry"]:.2f}</b><span>Zone</span><b>{su["entry"]:.2f}–{su["entry"] + 0.5 * pl["a"]:.2f}</b>'
                   f'<span>Stop</span><b>{pl["stop"]:.2f} (−{pl["sp"]:.1f} % · {pl["sa"]:.1f} ATR)</b><span>Ziel 1 / 2</span><b>{pl["z1"]:.2f} / {pl["z2"]:.2f}</b>'

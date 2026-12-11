@@ -380,6 +380,27 @@ def risiko():
 
 
 @schritt
+def momentum():
+    s = S["spx"]
+    c = s.iloc[-1]
+    r = {n: (c / s.iloc[-1 - d] - 1) * 100 for n, d in ((1, 21), (3, 63), (6, 126), (12, 252))}
+    m121 = (s.iloc[-22] / s.iloc[-253] - 1) * 100
+    roll = (s / s.shift(252) - 1).dropna() * 100
+    pr = (roll.iloc[-7560:] <= roll.iloc[-1]).mean() * 100
+    a = "G" if r[3] > 0 and r[6] > 0 and r[12] > 0 else "R" if r[6] < 0 and r[12] < 0 else "Y"
+    AREA["Momentum"] = a
+    q = f"Yahoo ^GSPC, Schluss {s.index[-1]:%d.%m.%Y}"
+    kz("Momentum", "S&P 500 Performance 1/3/6/12 M", " / ".join(f"{r[n]:+.1f} %" for n in r), a,
+       "Trendfolge: Grün = 3, 6 und 12 Monate positiv; Rot = 6 und 12 Monate negativ", q, "21/63/126/252 Handelstage")
+    kz("Momentum", "12−1-Monats-Momentum", f"{m121:+.1f} %", None, "Rendite der letzten 12 Monate ohne den letzten Monat (klassischer Momentum-Faktor)", q, "t−252 bis t−21")
+    kz("Momentum", "Perzentil der 12-Monats-Rendite", f"{pr:.0f}. Perzentil", None, "Einordnung gegenüber den letzten ca. 30 Jahren", q, "7.560 Handelstage")
+    p = yf.download(["MTUM", "SPY"], period="2y", progress=False, auto_adjust=True, timeout=30)["Close"].ffill()
+    rel = {n: ((p["MTUM"].iloc[-1] / p["MTUM"].iloc[-1 - d]) / (p["SPY"].iloc[-1] / p["SPY"].iloc[-1 - d]) - 1) * 100 for n, d in ((1, 21), (3, 63), (6, 126), (12, 252))}
+    kz("Momentum", "Momentum-Faktor (MTUM) vs. S&P 500 (SPY)", f"{rel[3]:+.1f} PP (3M)", None,
+       f"1M {rel[1]:+.1f} · 6M {rel[6]:+.1f} · 12M {rel[12]:+.1f} PP; positiv = Momentum-Aktien führen", f"Yahoo ETFs, Schluss {p.index[-1]:%d.%m.%Y}", "21/63/126/252 Handelstage")
+
+
+@schritt
 def sektoren():
     tk = list(SEK) + ["SPY", "RSP", "IVE", "IVW", "IWM", "VXUS"]
     p = yf.download(tk, period="5y", progress=False, auto_adjust=True, timeout=30)["Close"].ffill()
@@ -614,7 +635,7 @@ def render(code, tit, txt):
     secs = ""
     for k, title, ids in (("Trend", "1 · Marktregime & Trend", ["c_spx"]), ("Breite", "2 · Marktbreite", ["c_breite", "c_ad", "c_sek"]),
                           ("Bewertung", "3 · Bewertung", ["c_cape"]), ("Fundament & Zinsen", "4 · Fundament & Zinsen", []),
-                          ("Risiko", "5 · Risiko & Einstieg", []), ("Sektoren & Stil", "6 · Sektoren & Stilrotation", ["c_ew"])):
+                          ("Risiko", "5 · Risiko & Einstieg", []), ("Momentum", "6 · Momentum", []), ("Sektoren & Stil", "7 · Sektoren & Stilrotation", ["c_ew"])):
         rows = "".join(
             f'<div class="r"><div class="n">{H.escape(m["name"])}<small>{H.escape(m["quelle"])} · {H.escape(m["zeit"])} · Stand {m["stand"]}</small></div>'
             f'<div class="v">{dot(m["amp"]) if m["amp"] else ""}{H.escape(str(m["wert"]))}</div><div class="i">{H.escape(m["info"])}</div></div>'
@@ -623,7 +644,7 @@ def render(code, tit, txt):
         heat = heatmap() if k == "Sektoren & Stil" else ""
         cv = "".join(f'<div class="box"><canvas id="{i}" height="{170 if i == "c_sek" else 110}"></canvas></div>' for i in ids)
         secs += f'<h2>{dot(AREA.get(k))}{title}</h2><div class="box">{rows or "<i>keine Daten</i>"}</div>{rng}{cv}{heat}'
-    for k, titel in (("wr", "7 · Die Woche im Überblick"), ("wa", "8 · Die Woche im Ausblick")):
+    for k, titel in (("wr", "8 · Die Woche im Überblick"), ("wa", "9 · Die Woche im Ausblick")):
         if k in S:
             secs += f'<h2>{titel}</h2><div class="box">{S[k]}</div>'
     al = "".join(f"<li>{H.escape(a)}</li>" for a in ALERTS) or "<li>keine aktiven Hinweise</li>"
@@ -728,7 +749,7 @@ def main():
     out = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--out=")), "investor.html")
     def arbeit():
         vorladen()
-        for f in (trend, bewertung, zinsen, risiko, sektoren, rueckblick, ausblick, breite):  # Breite zuletzt (langsamster Teil)
+        for f in (trend, bewertung, zinsen, risiko, momentum, sektoren, rueckblick, ausblick, breite):  # Breite zuletzt (langsamster Teil)
             f()
 
     th = threading.Thread(target=arbeit, daemon=True)
