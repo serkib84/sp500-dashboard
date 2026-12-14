@@ -458,7 +458,7 @@ def fear_greed_html():
         x4, y4 = pt(a, r)
         svg.append(f'<path d="M{x1:.1f} {y1:.1f} A{R} {R} 0 0 1 {x2:.1f} {y2:.1f} '
                    f'L{x3:.1f} {y3:.1f} A{r} {r} 0 0 0 {x4:.1f} {y4:.1f} Z" '
-                   f'fill="{farbe}" stroke="#ffffff" stroke-width="3"/>')
+                   f'fill="{farbe}" stroke-width="3" style="stroke:var(--card)"/>')
         m = (a + b) / 2
         tx, ty = pt(m, (R + r) / 2)
         rot = 90 - math.degrees(math.pi * (1 - m / 100))
@@ -476,7 +476,7 @@ def fear_greed_html():
     for v in range(0, 101, 10):
         tx, ty = pt(v, r - 12)
         svg.append(f'<text x="{tx:.1f}" y="{ty:.1f}" text-anchor="middle" '
-                   f'dominant-baseline="middle" font-size="11" fill="#777">{v}</text>')
+                   f'dominant-baseline="middle" font-size="11" style="fill:var(--m)">{v}</text>')
 
     th = math.pi * (1 - score / 100)
     ux, uy = math.cos(th), -math.sin(th)
@@ -484,11 +484,11 @@ def fear_greed_html():
     ox, oy = cx + ux * 80, cy + uy * 80
     sx, sy = cx + ux * 44, cy + uy * 44
     svg.append(f'<polygon points="{ox + px * 4.5:.1f},{oy + py * 4.5:.1f} '
-               f'{ox - px * 4.5:.1f},{oy - py * 4.5:.1f} {sx:.1f},{sy:.1f}" fill="#222"/>')
+               f'{ox - px * 4.5:.1f},{oy - py * 4.5:.1f} {sx:.1f},{sy:.1f}" style="fill:var(--t)"/>')
     svg.append(f'<text x="{cx}" y="{cy - 16}" text-anchor="middle" font-size="30" '
                f'font-weight="700" fill="{farbe_aktiv}">{score:.0f}</text>')
     svg.append(f'<text x="{cx}" y="{cy - 2}" text-anchor="middle" font-size="13" '
-               f'fill="#666">{name_aktiv}</text>')
+               f'style="fill:var(--m)">{name_aktiv}</text>')
 
     vergleich = []
     for key, label in (("previous_close", "Vortag"), ("previous_1_week", "1 Woche"),
@@ -586,15 +586,16 @@ HTML_VORLAGE = """<!doctype html>
 <title>S&amp;P-500-Dashboard</title>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <style>
-:root{--p:#6001d2;--t:#232a31;--m:#5b636a;--b:#e0e4e9;--up:#0d8a4c;--dn:#d92d20}
+:root{--p:#6001d2;--t:#232a31;--m:#5b636a;--b:#e0e4e9;--up:#0d8a4c;--dn:#d92d20;--bg:#fff;--card:#fff;--pill:#f0e8ff;--b2:#f0f2f4;--st:#fafbfc;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--p:#b794ff;--t:#e6e9ec;--m:#9aa4af;--b:#2a3340;--up:#3ddc84;--dn:#ff6b6b;--bg:#0e1217;--card:#161c23;--pill:#2b2145;--b2:#222a33;--st:#12171d}}
 *{box-sizing:border-box}
-body{margin:0;font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;color:var(--t);background:#fff;-webkit-text-size-adjust:100%}
-.bar{border-bottom:1px solid var(--b);background:#fff;position:sticky;top:0;z-index:5}
+body{margin:0;font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;color:var(--t);background:var(--bg);-webkit-text-size-adjust:100%}
+.bar{border-bottom:1px solid var(--b);background:var(--card);position:sticky;top:0;z-index:5}
 .bar .in,main{max-width:1000px;margin:0 auto;padding:0 16px}
 .bar .in{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding-top:8px;padding-bottom:6px;min-height:48px}
 .acts{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
-.lnk{background:#f0e8ff;color:var(--p);font-weight:700;font-size:.8rem;border-radius:999px;padding:6px 12px;white-space:nowrap}
-.upd{border:1px solid var(--p);background:#fff;color:var(--p);border-radius:999px;padding:5px 12px;font-weight:700;font-size:.8rem;white-space:nowrap;cursor:pointer}
+.lnk{background:var(--pill);color:var(--p);font-weight:700;font-size:.8rem;border-radius:999px;padding:6px 12px;white-space:nowrap}
+.upd{border:1px solid var(--p);background:var(--card);color:var(--p);border-radius:999px;padding:5px 12px;font-weight:700;font-size:.8rem;white-space:nowrap;cursor:pointer}
 .upd:disabled{opacity:.6}
 .brand{font-weight:800;font-size:1.15rem;color:var(--p);letter-spacing:-.3px}
 .nav{font-weight:600;font-size:.9rem;color:var(--m)}
@@ -603,21 +604,21 @@ body{margin:0;font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;color:var(
 main{padding-top:14px;padding-bottom:30px}
 a{color:var(--p);text-decoration:none}
 .up{color:var(--up);font-weight:600}.dn{color:var(--dn);font-weight:600}
-.box{background:#fff;border:1px solid var(--b);border-radius:10px;padding:8px 14px;margin-bottom:12px}
+.box{background:var(--card);border:1px solid var(--b);border-radius:10px;padding:8px 14px;margin-bottom:12px}
 .dot{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:7px;vertical-align:middle}
 small{color:var(--m);font-size:.72rem}
 h2,.haupt{font-size:1.2rem;font-weight:700;margin:22px 0 8px}
 .sub{color:var(--m);font-size:.8rem}
-.gesamt{display:inline-block;background:#f0e8ff;color:var(--p);font-weight:700;border-radius:999px;padding:6px 14px;margin:16px 0 12px;font-size:.95rem}
+.gesamt{display:inline-block;background:var(--pill);color:var(--p);font-weight:700;border-radius:999px;padding:6px 14px;margin:16px 0 12px;font-size:.95rem}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px;margin-bottom:18px}
-.card{background:#fff;border:1px solid var(--b);border-radius:10px;padding:12px 14px;display:flex;gap:12px;align-items:flex-start}
+.card{background:var(--card);border:1px solid var(--b);border-radius:10px;padding:12px 14px;display:flex;gap:12px;align-items:flex-start}
 .card .dot{flex:none;margin-top:4px}
 .name{font-weight:700;font-size:.95rem}.wert{font-size:1rem;margin-top:2px;font-variant-numeric:tabular-nums}
 .hint{color:var(--m);font-size:.8rem;margin-top:3px}
-.tr{background:#fff;border:1px solid var(--b);border-radius:10px;padding:10px 14px;margin-bottom:10px}
+.tr{background:var(--card);border:1px solid var(--b);border-radius:10px;padding:10px 14px;margin-bottom:10px}
 .tr h2{font-size:.95rem;margin:0 0 6px}
 .tr ul{margin:0;padding:0;list-style:none}
-.tr li{font-size:.9rem;padding:6px 0;border-top:1px solid #f0f2f4}.tr li:first-child{border-top:0}
+.tr li{font-size:.9rem;padding:6px 0;border-top:1px solid var(--b2)}.tr li:first-child{border-top:0}
 .tr a{color:var(--t);font-weight:600}.tr a:hover{color:var(--p)}
 .gauge{text-align:center}.gauge h2{font-size:1rem;margin:0 0 4px;text-align:left}
 .gauge svg{width:100%;max-width:420px;height:auto}.fgh{color:var(--m);font-size:.85rem;margin-top:2px}
@@ -625,7 +626,7 @@ h2,.haupt{font-size:1.2rem;font-weight:700;margin:22px 0 8px}
 </style>
 <meta http-equiv="refresh" content="900">
 </head><body>
-<header class="bar"><div class="in"><span class="brand">S&amp;P 500</span><span class="nav">Märkte-Dashboard</span><div class="acts"><a class="lnk" href="investor.html">Investor →</a><a class="lnk" href="swing.html">Swing →</a><button class="upd" id="upd" type="button">⟳ Update</button></div><span class="stand">Stand: __STAND__</span></div></header>
+<header class="bar"><div class="in"><span class="brand">S&amp;P 500</span><span class="nav">Märkte-Dashboard</span><div class="acts"><a class="lnk" href="heute.html">Heute →</a><a class="lnk" href="investor.html">Investor →</a><a class="lnk" href="swing.html">Swing →</a><button class="upd" id="upd" type="button">⟳ Update</button></div><span class="stand">Stand: __STAND__</span></div></header>
 <main>
 __GAUGE__
 <h2 class="haupt">Was bewegt den Markt heute?</h2>
@@ -653,17 +654,17 @@ b.textContent='Fehler '+x.status;alert('Start fehlgeschlagen (HTTP '+x.status+')
 setTimeout(function(){b.disabled=false;b.textContent='⟳ Update'},8000)}})();</script>
 <script>
 const D = __DATA__;
-Chart.defaults.font.family='Helvetica Neue,Helvetica,Arial,sans-serif';Chart.defaults.color='#5b636a';Chart.defaults.borderColor='#eef1f4';
+Chart.defaults.font.family='Helvetica Neue,Helvetica,Arial,sans-serif';const dk=matchMedia('(prefers-color-scheme: dark)').matches;Chart.defaults.color=dk?'#9aa4af':'#5b636a';Chart.defaults.borderColor=dk?'#26303a':'#eef1f4';
 const up = D.close[D.close.length-1] >= D.close.find(v => v !== null), pc = up ? '#0d8a4c' : '#d92d20';
 const opt = {responsive:true, interaction:{mode:'index',intersect:false},
   scales:{x:{ticks:{maxTicksLimit:8}}}, plugins:{legend:{position:'bottom'}}};
 const ds = (label,data,color,w=1.5,dash)=>({label,data,borderColor:color,borderWidth:w,
   borderDash:dash||[],pointRadius:0,tension:0});
 new Chart(document.getElementById('c1'),{type:'line',
-  data:{labels:D.dates,datasets:[Object.assign(ds('S&P 500',D.close,pc),{fill:true,backgroundColor:pc+'14'}),ds('50T',D.ma50,'#6001d2'),ds('200T',D.ma200,'#ff9500')]},
+  data:{labels:D.dates,datasets:[Object.assign(ds('S&P 500',D.close,pc),{fill:true,backgroundColor:pc+'14'}),ds('50T',D.ma50,dk?'#b794ff':'#6001d2'),ds('200T',D.ma200,'#ff9500')]},
   options:{...opt,plugins:{...opt.plugins,title:{display:true,text:'S&P 500 mit 50-/200-Tage-Linie'}}}});
 new Chart(document.getElementById('c2'),{type:'line',
-  data:{labels:D.dates,datasets:[ds('VIX',D.vix,'#6001d2'),
+  data:{labels:D.dates,datasets:[ds('VIX',D.vix,dk?'#b794ff':'#6001d2'),
     ds('20 (Vorsicht)',D.dates.map(_=>20),'#e0b000',1,[6,4]),
     ds('30 (Panik)',D.dates.map(_=>30),'#d33a3a',1,[6,4])]},
   options:{...opt,plugins:{...opt.plugins,title:{display:true,text:'VIX'}}}});
@@ -719,6 +720,8 @@ def html_export():
     pfad = Path(out or "sp500_dashboard.html").resolve()
     pfad.parent.mkdir(parents=True, exist_ok=True)
     pfad.write_text(seite, encoding="utf-8")
+    pfad.with_name("index_state.json").write_text(json.dumps({"erstellt": f"{jetzt():%Y-%m-%d %H:%M}", "code": {GRUEN: "G", GELB: "Y", ROT: "R"}[gesamt],
+        "text": f"{werte.count(GRUEN)} grün, {werte.count(GELB)} gelb, {werte.count(ROT)} rot von {len(werte)} Indikatoren", "fg": FG.get("score")}), encoding="utf-8")
     print(f"HTML gespeichert: {pfad}")
     if not out:
         webbrowser.open(pfad.as_uri())

@@ -674,15 +674,16 @@ TPL = """<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="
 <title>S&amp;P 500 Investor-Dashboard</title>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <style>
-:root{--p:#6001d2;--t:#232a31;--m:#5b636a;--b:#e0e4e9;--up:#0d8a4c;--dn:#d92d20}
+:root{--p:#6001d2;--t:#232a31;--m:#5b636a;--b:#e0e4e9;--up:#0d8a4c;--dn:#d92d20;--bg:#fff;--card:#fff;--pill:#f0e8ff;--b2:#f0f2f4;--st:#fafbfc;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--p:#b794ff;--t:#e6e9ec;--m:#9aa4af;--b:#2a3340;--up:#3ddc84;--dn:#ff6b6b;--bg:#0e1217;--card:#161c23;--pill:#2b2145;--b2:#222a33;--st:#12171d}}
 *{box-sizing:border-box}
-body{margin:0;font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;color:var(--t);background:#fff;-webkit-text-size-adjust:100%}
-.bar{border-bottom:1px solid var(--b);background:#fff;position:sticky;top:0;z-index:5}
+body{margin:0;font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;color:var(--t);background:var(--bg);-webkit-text-size-adjust:100%}
+.bar{border-bottom:1px solid var(--b);background:var(--card);position:sticky;top:0;z-index:5}
 .bar .in,main{max-width:1000px;margin:0 auto;padding:0 16px}
 .bar .in{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding-top:8px;padding-bottom:6px;min-height:48px}
 .acts{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
-.lnk{background:#f0e8ff;color:var(--p);font-weight:700;font-size:.8rem;border-radius:999px;padding:6px 12px;white-space:nowrap}
-.upd{border:1px solid var(--p);background:#fff;color:var(--p);border-radius:999px;padding:5px 12px;font-weight:700;font-size:.8rem;white-space:nowrap;cursor:pointer}
+.lnk{background:var(--pill);color:var(--p);font-weight:700;font-size:.8rem;border-radius:999px;padding:6px 12px;white-space:nowrap}
+.upd{border:1px solid var(--p);background:var(--card);color:var(--p);border-radius:999px;padding:5px 12px;font-weight:700;font-size:.8rem;white-space:nowrap;cursor:pointer}
 .upd:disabled{opacity:.6}
 .brand{font-weight:800;font-size:1.15rem;color:var(--p);letter-spacing:-.3px}
 .nav{font-weight:600;font-size:.9rem;color:var(--m)}
@@ -691,22 +692,22 @@ body{margin:0;font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;color:var(
 main{padding-top:14px;padding-bottom:30px}
 a{color:var(--p);text-decoration:none}
 .up{color:var(--up);font-weight:600}.dn{color:var(--dn);font-weight:600}
-.box{background:#fff;border:1px solid var(--b);border-radius:10px;padding:8px 14px;margin-bottom:12px}
+.box{background:var(--card);border:1px solid var(--b);border-radius:10px;padding:8px 14px;margin-bottom:12px}
 .dot{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:7px;vertical-align:middle}
 small{color:var(--m);font-size:.72rem}
 h2{font-size:1.2rem;font-weight:700;margin:24px 0 8px}
 .sub{color:var(--m);font-size:.8rem;margin:0 0 12px}
-.status{border:1px solid var(--b);border-left:6px solid;border-radius:8px;padding:12px 14px;background:#fafbfc;font-size:1rem;font-weight:600}
-.r{display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:9px 0;border-bottom:1px solid #f0f2f4}.r:last-child{border:0}
+.status{border:1px solid var(--b);border-left:6px solid;border-radius:8px;padding:12px 14px;background:var(--st);font-size:1rem;font-weight:600}
+.r{display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:9px 0;border-bottom:1px solid var(--b2)}.r:last-child{border:0}
 .n{font-weight:600;font-size:.92rem}.n small,.box>small{display:block}
 .v{font-weight:700;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.i{grid-column:1/3;color:var(--m);font-size:.82rem}
-.rng{margin:0 0 8px}.rng button{margin:0 6px 0 0;padding:5px 14px;border:1px solid var(--b);border-radius:999px;background:#fff;color:var(--t);font-weight:600;font-size:.8rem}
-.rng button.on{background:#f0e8ff;color:var(--p);border-color:var(--p)}
+.rng{margin:0 0 8px}.rng button{margin:0 6px 0 0;padding:5px 14px;border:1px solid var(--b);border-radius:999px;background:var(--card);color:var(--t);font-weight:600;font-size:.8rem}
+.rng button.on{background:var(--pill);color:var(--p);border-color:var(--p)}
 .hm{border-collapse:collapse;font-size:.8rem;width:100%}.hm td,.hm th{padding:5px 7px;text-align:right}.hm td:first-child{text-align:left}.hm th{color:var(--m);font-weight:600}
 ul{margin:4px 0;padding-left:18px;font-size:.85rem}
 @media print{.rng,.bar{display:none}}
 </style></head><body>
-<header class="bar"><div class="in"><span class="brand">S&amp;P 500</span><span class="nav">Investor-Dashboard</span><div class="acts"><a class="lnk" href="index.html">Markt →</a><a class="lnk" href="swing.html">Swing →</a><button class="upd" id="upd" type="button">⟳ Update</button></div><span class="stand">Stand __STAND__</span></div></header>
+<header class="bar"><div class="in"><span class="brand">S&amp;P 500</span><span class="nav">Investor-Dashboard</span><div class="acts"><a class="lnk" href="heute.html">Heute →</a><a class="lnk" href="index.html">Markt →</a><a class="lnk" href="swing.html">Swing →</a><button class="upd" id="upd" type="button">⟳ Update</button></div><span class="stand">Stand __STAND__</span></div></header>
 <main>
 <div class="sub"><a href="investor.csv">CSV-Export</a> · PDF: Teilen → Drucken · Entscheidungshilfe, keine Anlageberatung</div>
 <div class="status" style="border-left-color:__SC__">__STATUS__</div>
@@ -731,17 +732,17 @@ b.textContent='Fehler '+x.status;alert('Start fehlgeschlagen (HTTP '+x.status+')
 }catch(e){b.textContent='Fehler';alert('Netzwerkfehler')}
 setTimeout(function(){b.disabled=false;b.textContent='⟳ Update'},8000)}})();</script>
 <script>const D=__DATA__;
-Chart.defaults.font.family='Helvetica Neue,Helvetica,Arial,sans-serif';Chart.defaults.color='#5b636a';Chart.defaults.borderColor='#eef1f4';
+Chart.defaults.font.family='Helvetica Neue,Helvetica,Arial,sans-serif';const dk=matchMedia('(prefers-color-scheme: dark)').matches;Chart.defaults.color=dk?'#9aa4af':'#5b636a';Chart.defaults.borderColor=dk?'#26303a':'#eef1f4';
 const paint=a=>{const f=a.find(v=>v!==null),c=a[a.length-1]>=f?'#0d8a4c':'#d92d20';return{borderColor:c,backgroundColor:c+'14',fill:true}};
 const cs=(id,type,data,opt)=>{const e=document.getElementById(id);if(!e)return;return new Chart(e,{type,data,options:Object.assign({responsive:true,interaction:{mode:'index',intersect:false},elements:{point:{radius:0}},scales:{x:{ticks:{maxTicksLimit:7}}}},opt||{})})};
 const L=(l,d,c,x)=>Object.assign({label:l,data:d,borderColor:c,borderWidth:1.5,tension:0},x||{});
-if(D.spx){const n=D.spx.d.length;const ch=cs('c_spx','line',{labels:D.spx.d,datasets:[Object.assign(L('S&P 500',D.spx.c,'#222'),paint(D.spx.c)),L('50T',D.spx.m50,'#6001d2'),L('200T',D.spx.m200,'#ff9500')]});
+if(D.spx){const n=D.spx.d.length;const ch=cs('c_spx','line',{labels:D.spx.d,datasets:[Object.assign(L('S&P 500',D.spx.c,(dk?'#e6e9ec':'#222')),paint(D.spx.c)),L('50T',D.spx.m50,(dk?'#b794ff':'#6001d2')),L('200T',D.spx.m200,'#ff9500')]});
 document.querySelectorAll('[data-y]').forEach(b=>b.onclick=()=>{const k=Math.min(n,252*b.dataset.y),s=a=>a.slice(n-k);ch.data.labels=s(D.spx.d);ch.data.datasets[0].data=s(D.spx.c);ch.data.datasets[1].data=s(D.spx.m50);ch.data.datasets[2].data=s(D.spx.m200);Object.assign(ch.data.datasets[0],paint(ch.data.datasets[0].data));document.querySelectorAll('[data-y]').forEach(x=>x.classList.toggle('on',x===b));ch.update()});document.querySelector('[data-y="10"]').classList.add('on')}
-if(D.breadth)cs('c_breite','line',{labels:D.breadth.d,datasets:[L('% über SMA 50',D.breadth.b50,'#6001d2'),L('% über SMA 200',D.breadth.b200,'#ff9500')]},{plugins:{title:{display:true,text:'Anteil der S&P-500-Aktien über SMA 50/200 (3 Jahre)'}}});
-if(D.ad)cs('c_ad','line',{labels:D.ad.d,datasets:[L('S&P 500 (rebased)',D.ad.spx,'#222',{yAxisID:'y'}),L('A/D-Line (kumuliert)',D.ad.ad,'#d33a3a',{yAxisID:'y1'})]},{scales:{x:{ticks:{maxTicksLimit:7}},y:{position:'left'},y1:{position:'right',grid:{drawOnChartArea:false}}},plugins:{title:{display:true,text:'S&P 500 vs. Advance/Decline-Line'}}});
-if(D.sek)cs('c_sek','bar',{labels:D.sek.n,datasets:[{label:'% über SMA 200',data:D.sek.v,backgroundColor:'#6001d2'}]},{indexAxis:'y',scales:{x:{min:0,max:100}},plugins:{title:{display:true,text:'Sektor-Breite (% über SMA 200)'}}});
-if(D.cape){const c=D.cape,n=c.d.length,f=v=>Array(n).fill(v);cs('c_cape','line',{labels:c.d,datasets:[L('Shiller-CAPE',c.v,'#222'),L('Ø 20J',f(c.m),'#6001d2',{borderDash:[5,4]}),L('Q25',f(c.q1),'#2e9e5b',{borderDash:[2,3]}),L('Q75',f(c.q3),'#d33a3a',{borderDash:[2,3]})]},{plugins:{title:{display:true,text:'CAPE mit 20J-Mittel und Perzentilbändern (30 Jahre)'}}})}
-if(D.ew)cs('c_ew','line',{labels:D.ew.d,datasets:[L('Equal Weight (RSP)',D.ew.ew,'#2e9e5b'),L('Cap Weight (SPY)',D.ew.cw,'#222')]},{plugins:{title:{display:true,text:'Gleichgewichtet vs. marktkapitalisierungsgewichtet (rebased)'}}});
+if(D.breadth)cs('c_breite','line',{labels:D.breadth.d,datasets:[L('% über SMA 50',D.breadth.b50,(dk?'#b794ff':'#6001d2')),L('% über SMA 200',D.breadth.b200,'#ff9500')]},{plugins:{title:{display:true,text:'Anteil der S&P-500-Aktien über SMA 50/200 (3 Jahre)'}}});
+if(D.ad)cs('c_ad','line',{labels:D.ad.d,datasets:[L('S&P 500 (rebased)',D.ad.spx,(dk?'#e6e9ec':'#222'),{yAxisID:'y'}),L('A/D-Line (kumuliert)',D.ad.ad,'#d33a3a',{yAxisID:'y1'})]},{scales:{x:{ticks:{maxTicksLimit:7}},y:{position:'left'},y1:{position:'right',grid:{drawOnChartArea:false}}},plugins:{title:{display:true,text:'S&P 500 vs. Advance/Decline-Line'}}});
+if(D.sek)cs('c_sek','bar',{labels:D.sek.n,datasets:[{label:'% über SMA 200',data:D.sek.v,backgroundColor:(dk?'#b794ff':'#6001d2')}]},{indexAxis:'y',scales:{x:{min:0,max:100}},plugins:{title:{display:true,text:'Sektor-Breite (% über SMA 200)'}}});
+if(D.cape){const c=D.cape,n=c.d.length,f=v=>Array(n).fill(v);cs('c_cape','line',{labels:c.d,datasets:[L('Shiller-CAPE',c.v,(dk?'#e6e9ec':'#222')),L('Ø 20J',f(c.m),(dk?'#b794ff':'#6001d2'),{borderDash:[5,4]}),L('Q25',f(c.q1),'#2e9e5b',{borderDash:[2,3]}),L('Q75',f(c.q3),'#d33a3a',{borderDash:[2,3]})]},{plugins:{title:{display:true,text:'CAPE mit 20J-Mittel und Perzentilbändern (30 Jahre)'}}})}
+if(D.ew)cs('c_ew','line',{labels:D.ew.d,datasets:[L('Equal Weight (RSP)',D.ew.ew,'#2e9e5b'),L('Cap Weight (SPY)',D.ew.cw,(dk?'#e6e9ec':'#222'))]},{plugins:{title:{display:true,text:'Gleichgewichtet vs. marktkapitalisierungsgewichtet (rebased)'}}});
 </script></body></html>"""
 
 
@@ -762,6 +763,7 @@ def main():
     p = Path(out)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(render(code, tit, txt), encoding="utf-8")
+    p.with_name("investor_state.json").write_text(json.dumps({"erstellt": f"{JETZT:%Y-%m-%d %H:%M}", "code": code, "titel": tit, "text": txt, "alerts": ALERTS, "areas": AREA}), encoding="utf-8")
     pd.DataFrame(K).rename(columns=dict(kachel="Bereich", name="Kennzahl", wert="Wert", amp="Ampel", info="Interpretation",
                                         quelle="Quelle", zeit="Berechnungszeitraum", stand="Aktualisiert")
                            ).to_csv(p.with_suffix(".csv"), index=False, sep=";", encoding="utf-8-sig")

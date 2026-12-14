@@ -213,6 +213,7 @@ def ps(c, h, l, o, v, a, sec_top):
     """Setup-Erkennung: Gap, Breakout, Pullback, Sektor-Momentum."""
     m20, av = c.rolling(20).mean(), v.rolling(20).mean()
     px, vr = c.iloc[-1], v.iloc[-1] / av.iloc[-1]
+    kontr = (h - l).iloc[-6:-1].mean() <= 0.85 * (h - l).iloc[-25:-5].mean()  # Volatilitätskontraktion vor dem Ausbruch
     for k in range(4):
         i = -1 - k
         if o.iloc[i] / c.iloc[i - 1] - 1 >= 0.03 and v.iloc[i] >= 1.5 * av.iloc[i] and px >= l.iloc[i] and px <= h.iloc[i] + a:
@@ -220,13 +221,13 @@ def ps(c, h, l, o, v, a, sec_top):
             return dict(typ="News-/Earnings-Gap", trig=tr, entry=max(px, tr + 0.01), struct=l.iloc[i] - 0.1 * a, reached=k > 0 and px > tr,
                         text=f"Gap nach oben ({(o.iloc[i] / c.iloc[i - 1] - 1) * 100:+.1f} %) auf {vr:.1f}-fachem Volumen. Einstieg nach erster Konsolidierung über dem Gap-Tag-Hoch {tr:.2f}; Stop unter dem Gap-Tag-Tief.")
     lvl = h.iloc[-21:-1].max()
-    if px > lvl and vr >= 1.5 and px <= lvl + a:
+    if px > lvl and vr >= 1.5 and px <= lvl + a and kontr:
         return dict(typ="Breakout", trig=lvl, entry=px, struct=l.iloc[-10:].min() - 0.1 * a, reached=True,
                     text=f"Schlusskurs über dem 20-Tage-Hoch {lvl:.2f} bei {vr:.1f}-fachem Volumen. Stop unter der Basis der letzten 10 Tage.")
-    if lvl * 0.98 <= px <= lvl:
+    if lvl * 0.98 <= px <= lvl and kontr:
         return dict(typ="Breakout", trig=lvl, entry=lvl * 1.001, struct=l.iloc[-10:].min() - 0.1 * a, reached=False,
                     text=f"Kurs knapp unter dem 20-Tage-Hoch {lvl:.2f}. Kauf erst bei Schlusskurs darüber mit mind. 1,5-fachem Volumen.")
-    if l.iloc[-5:].min() <= m20.iloc[-1] * 1.01 and px > m20.iloc[-1] * 0.99 and px <= 0.98 * h.iloc[-20:].max():
+    if l.iloc[-5:].min() <= m20.iloc[-1] * 1.01 and px > m20.iloc[-1] * 0.99 and px <= 0.98 * h.iloc[-20:].max() and v.iloc[-5:-1].mean() <= av.iloc[-1]:
         ok = px > h.iloc[-2] and px > m20.iloc[-1]
         return dict(typ="Pullback im Aufwärtstrend", trig=h.iloc[-1], entry=px if ok else h.iloc[-1] + 0.01, struct=l.iloc[-5:].min() - 0.1 * a, reached=ok,
                     text=f"Rücksetzer zum SMA 20 ({m20.iloc[-1]:.2f}) im intakten Trend. Kauf bei Bestätigung über dem Hoch des Vortags; Stop unter dem Pullback-Tief.")
@@ -245,9 +246,11 @@ def plan(t, su, cfg):
         return None
     res = h.iloc[-121:-1].max()
     potr = 3.0 if entry >= 0.98 * res else (res - entry) / dist
-    if potr < 1.5:
+    if potr < 2.0:
         return None
     rp = min(cfg["risiko_pct"], 0.5) if (S.get("vix", 0) > 25 or dist > 1.6 * a) else cfg["risiko_pct"]
+    if S.get("status", ("Y",))[0] == "Y":
+        rp = rp * 0.5  # Marktstatus Gelb: halbe Positionsgröße
     risk_eur = cfg["kapital"] * rp / 100
     return dict(a=a, stop=stop, dist=dist, sp=dist / entry * 100, sa=dist / a, z1=entry + 1.5 * dist, z2=entry + max(2.0, min(3.0, potr)) * dist,
                 potr=potr, rp=rp, risk=risk_eur, shares=int(risk_eur * S["fx"] // dist), days=int(np.clip(round(3 * dist / a), 3, 14)))
@@ -292,6 +295,10 @@ def screen():
     last = C.iloc[-1]
     rt = lambda n: (last / C.iloc[-1 - n] - 1) * 100
     r1, r3, r6 = rt(21), rt(63), rt(126)
+    sub = S["tab"]["GICS Sub-Industry"].reindex(C.columns)
+    med = r3.groupby(sub).median()
+    med = med[sub.value_counts().reindex(med.index) >= 3]
+    subpct = sub.map(med.rank(pct=True)).fillna(0.5)  # Stärke der Untergruppe (Sub-Industrie)
     xs = {n: (spx.iloc[-1] / spx.iloc[-1 - n] - 1) * 100 for n in (63, 126)}
     s1, s3, s6 = (sec.map(S["sekperf"][k]) for k in ("1M", "3M", "6M"))
     avgv = S["V"].rolling(20).mean().iloc[-1]
@@ -325,7 +332,7 @@ def screen():
         pl = plan(t, su, cfg) if su else None
         if pl:
             kand.append(dict(t=t, su=su, pl=pl, f=pool.loc[t, "f"], rr=pool.loc[t, "r"], sec=sec[t], top=st, price=c.iloc[-1], chg=(c.iloc[-1] / c.iloc[-2] - 1) * 100,
-                             vr=v.iloc[-1] / v.rolling(20).mean().iloc[-1], rsi=rsi[t], ext=ext[t], m121=m121[t], r1=r1[t] - s1[t], r3=r3[t] - s3[t], r6=r6[t] - s6[t], name=S["tab"].loc[t, "Security"],
+                             vr=v.iloc[-1] / v.rolling(20).mean().iloc[-1], rsi=rsi[t], ext=ext[t], m121=m121[t], subp=subpct[t], sub=sub[t], vol=v.iloc[-120:], rsis=inv.rsi(c).iloc[-120:], rss=(c / spx.reindex(c.index)).iloc[-120:], r1=r1[t] - s1[t], r3=r3[t] - s3[t], r6=r6[t] - s6[t], name=S["tab"].loc[t, "Security"],
                              ch=c.iloc[-120:], m20=c.rolling(20).mean().iloc[-120:], m50=c.rolling(50).mean().iloc[-120:], m200=c.rolling(200).mean().iloc[-120:]))
     with ThreadPoolExecutor(max_workers=8) as ex:
         for k, i in zip(kand, ex.map(info, [k["t"] for k in kand])):
@@ -334,21 +341,29 @@ def screen():
     out = []
     for k in kand:
         e = k["i"]["earn"]
-        if e is not None and 0 <= (e - heute).days <= 7:
+        if e is not None and 0 <= (e - heute).days <= 14:
             ausg += 1
             continue
         sur = k["i"]["sur"]
         fund = 0.4 if sur is None else 1.0 if sur > 5 else 0.7 if sur > 0 else 0.2
         tech = 0.6 + 0.2 * (k["vr"] >= 1.5 or k["su"]["typ"].startswith("Pullback")) + 0.2 * (45 <= k["rsi"] <= 65)
         risk = 1 - min(k["pl"]["a"] / k["price"] * 100 / 6, 1)
-        k["score"] = 30 * k["rr"] + 20 * sc.get(k["sec"], 50) / 100 + 20 * fund + 20 * tech + 10 * risk
+        k["score"] = 30 * k["rr"] + 12 * sc.get(k["sec"], 50) / 100 + 8 * k["subp"] + 20 * fund + 20 * tech + 10 * risk
         raw = "A" if (k["score"] >= 72 and k["top"] and k["f"] >= 0.94) else "B" if (k["score"] >= 58 and (k["top"] or k["f"] == 1)) else "Beobachtung"
         k["raw"] = raw
-        k["cls"] = raw if (status in ("G", "E") or (status == "Y" and raw == "A")) else "Beobachtung"
+        k["cls"] = raw if (status in ("G", "E") or (status == "Y" and raw == "A" and k["su"]["typ"].startswith("Pullback"))) else "Beobachtung"
         k["state"] = "Trigger erreicht" if k["su"]["reached"] else "wartet auf Trigger"
         out.append(k)
-    S["kand"] = sorted(out, key=lambda k: -k["score"])[:20]
-    S["ausg"] = ausg
+    rets = C.pct_change().iloc[-60:]
+    sel, zur = [], 0
+    for k in sorted(out, key=lambda k: -k["score"]):  # Cluster vermeiden: max. 2 je Sektor, keine Zwillinge (Korrelation > 0,8)
+        if len(sel) >= 20:
+            break
+        if sum(1 for x in sel if x["sec"] == k["sec"]) >= 2 or any(rets[k["t"]].corr(rets[x["t"]]) > 0.8 for x in sel):
+            zur += 1
+            continue
+        sel.append(k)
+    S["kand"], S["zurueck"], S["ausg"] = sel, zur, ausg
     for k in S["kand"]:
         if k["cls"] == "A" and k["su"]["reached"]:
             S.setdefault("alerts", []).append(f"Neuer A-Kandidat mit Trigger: {k['t']} ({k['su']['typ']})")
@@ -476,6 +491,208 @@ def journal():
                ("Max. Drawdown (R)", f"{(cum - np.maximum.accumulate(cum)).min():.2f}"), ("Regelverstöße", str(sum(1 for j in js if j.get("regelverstoss"))))]
 
 
+def us_offen():
+    n = pd.Timestamp.now(tz="America/New_York")
+    return n.weekday() < 5 and (9, 30) <= (n.hour, n.minute) < (16, 0)
+
+
+def push(titel, text):
+    try:
+        import monitor
+        monitor.push(titel, text, "default")
+    except Exception as e:
+        FEHLER.append(f"Push: {type(e).__name__}")
+
+
+def hist_laden():
+    h = {}
+    try:
+        h = json.loads(Path("swing_history.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        FEHLER.append(f"swing_history.json: {type(e).__name__}")
+    h.setdefault("signale", [])
+    h.setdefault("tage", {})
+    return h
+
+
+def verfolge(sg):
+    """Simuliert ein gespeichertes Signal mit den seither vorliegenden Tageskerzen (Stop vor Ziel, Kosten 0,1 % je Seite)."""
+    t = sg["t"]
+    if t not in S["C"].columns:
+        return None
+    O, Hh, L, C = (S[k][t].dropna() for k in ("O", "H", "L", "C"))
+    nach = C.index[C.index > pd.Timestamp(sg["datum"])]
+    stop, z1, z2 = sg["stop"], sg["z1"], sg["z2"]
+    if sg["reached"]:
+        ep, start = sg["entry"], 0
+    else:
+        ep, start = None, 0
+        for j, d in enumerate(nach[:5]):
+            if Hh[d] >= sg["trig"]:
+                ep, start = max(O[d], sg["trig"]), j
+                break
+        if ep is None:
+            return dict(s="verfallen") if len(nach) >= 5 else dict(s="wartet")
+    dist = ep - stop
+    if dist <= 0:
+        return dict(s="ungültig")
+    z1hit, n_ = False, 0
+    for n_, d in enumerate(nach[start:start + 14], 1):
+        if L[d] <= stop:
+            ex = min(stop, O[d])
+            break
+        z1hit = z1hit or Hh[d] >= z1
+        if Hh[d] >= z2:
+            ex = max(z2, O[d])
+            break
+    else:
+        if len(nach[start:]) < 14:
+            return dict(s="läuft")
+        ex, n_ = C[nach[start + 13]], 14
+    return dict(s="geschlossen", r=round(float((ex - ep) / dist - 0.002 * ep / dist), 2), z1=bool(z1hit), n=n_)
+
+
+def gstat(rows):
+    r = [x["r"] for _, x in rows]
+    if not r:
+        return None
+    w, l_ = [x for x in r if x > 0], [x for x in r if x <= 0]
+    return (len(r), len(w) / len(r) * 100, float(np.mean(r)), sum(w) / abs(sum(l_)) if l_ and sum(l_) else None, np.mean([1 if x["z1"] else 0 for _, x in rows]) * 100)
+
+
+@inv.schritt
+def tracker():
+    Hs = S["hist"]
+    heute = S["C"].index[-1].strftime("%Y-%m-%d")
+    code = S.get("status", (None,))[0]
+    schreiben = not us_offen()  # Verlauf nur nach Börsenschluss schreiben
+    for sg in Hs["signale"]:
+        if sg.get("res", {}).get("s") not in ("geschlossen", "verfallen", "ungültig"):
+            r = verfolge(sg)
+            if r:
+                sg["res"] = r
+    kand = S.get("kand", [])
+    vor = sorted(d for d in Hs["tage"] if d < heute)
+    pv = Hs["tage"][vor[-1]] if vor else None
+    aend = []
+    if pv:
+        S["seit"] = vor[-1]
+        if pv["markt"] != code:
+            aend.append(f"Marktstatus: {pv['markt']} → {code}")
+        neu, alt = {k["t"] for k in kand}, set(pv["kand"])
+        if neu - alt:
+            aend.append("Neue Kandidaten: " + ", ".join(sorted(neu - alt)))
+        if alt - neu:
+            aend.append("Entfallen: " + ", ".join(sorted(alt - neu)))
+        tp, tq = set(S.get("top", [])), set(pv["top"])
+        if tp - tq:
+            aend.append("Neu im Top-Drittel der Sektoren: " + ", ".join(sorted(tp - tq)))
+        if tq - tp:
+            aend.append("Aus dem Top-Drittel gefallen: " + ", ".join(sorted(tq - tp)))
+    S["aend"] = aend
+    if schreiben:
+        erster = heute not in Hs["tage"]
+        if pv and erster:
+            if pv["markt"] != code and code:
+                push(f"Swing: Marktstatus {pv['markt']} -> {code}", f"Marktstatus wechselt von {pv['markt']} auf {code}: {STATUS[code][0]}")
+            na = [k for k in kand if k["cls"] == "A" and k["t"] not in pv.get("a", [])]
+            if na:
+                push("Swing: neue A-Kandidaten", "; ".join(f"{k['t']} ({k['su']['typ']}, Einstieg {k['su']['entry']:.2f}, Stop {k['pl']['stop']:.2f})" for k in na))
+        have = {sg["id"] for sg in Hs["signale"]}
+        for k in kand:
+            i = f"{heute}:{k['t']}"
+            if i not in have:
+                Hs["signale"].append(dict(id=i, datum=heute, t=k["t"], typ=k["su"]["typ"], sektor=k["sec"], cls=k["cls"], score=round(k["score"]), markt=code,
+                                          entry=round(float(k["su"]["entry"]), 2), stop=round(float(k["pl"]["stop"]), 2), z1=round(float(k["pl"]["z1"]), 2),
+                                          z2=round(float(k["pl"]["z2"]), 2), trig=round(float(k["su"]["trig"]), 2), reached=bool(k["su"]["reached"])))
+        Hs["tage"][heute] = dict(markt=code, top=S.get("top", []), kand=[k["t"] for k in kand], a=[k["t"] for k in kand if k["cls"] == "A"], n_pos=len(S.get("pos", [])))
+    lim = (pd.Timestamp(heute) - pd.Timedelta(days=400)).strftime("%Y-%m-%d")
+    Hs["signale"] = [sg for sg in Hs["signale"] if sg["datum"] >= lim]
+    Hs["tage"] = {d: v for d, v in sorted(Hs["tage"].items())[-120:]}
+    ab = [(sg, sg["res"]) for sg in Hs["signale"] if sg.get("res", {}).get("s") == "geschlossen"]
+    S["stats"] = [("Alle geschlossenen Signale", gstat(ab))]
+    S["stats"] += [(f"Setup: {x}", gstat([a for a in ab if a[0]["typ"] == x])) for x in sorted({a[0]["typ"] for a in ab})]
+    S["stats"] += [(f"Klasse: {x}", gstat([a for a in ab if a[0]["cls"] == x])) for x in ("A", "B", "Beobachtung")]
+    S["stats"] += [(f"Marktstatus bei Signal: {x}", gstat([a for a in ab if a[0]["markt"] == x])) for x in sorted({a[0]["markt"] for a in ab if a[0]["markt"]})]
+    S["sig_n"] = (len(Hs["signale"]), len(ab))
+
+
+@inv.schritt
+def backtest():
+    """Backtest-Light: Breakout und Pullback mit den Kernregeln über die geladene Historie (grober Plausibilitätstest)."""
+    C, Hh, L, O, V = (S[k] for k in ("C", "H", "L", "O", "V"))
+    A = S["ATR"].reindex(columns=C.columns)
+    sp = S["spx"].reindex(C.index).ffill()
+    m20, m50, m200 = (C.rolling(n).mean() for n in (20, 50, 200))
+    av = V.rolling(20).mean()
+    rsl = C.div(sp, axis=0)
+    base = ((C > m20) & (m20 > m50) & (m50 > m200) & (m20 > m20.shift(5)) & (C >= 0.85 * C.rolling(252).max())
+            & (C / C.shift(63) - 1).gt(sp / sp.shift(63) - 1, axis=0) & (C / C.shift(126) - 1).gt(sp / sp.shift(126) - 1, axis=0)
+            & ((rsl >= 0.95 * rsl.rolling(252).max()) | (rsl > rsl.shift(20))) & ((av >= 1e6) | (av * C >= 2e7))
+            & ((C - m20) / A <= 3) & (inv.rsi(C) >= 40) & (inv.rsi(C) <= 75))
+    lvl = Hh.rolling(20).max().shift(1)
+    brk = base & (C > lvl) & (V >= 1.5 * av) & (C <= lvl + A) & ((Hh - L).rolling(5).mean().shift(1) <= 0.85 * (Hh - L).rolling(20).mean().shift(5))
+    pul = base & (L.rolling(5).min() <= m20 * 1.01) & (C <= 0.98 * Hh.rolling(20).max()) & (C > Hh.shift(1)) & (V.shift(1).rolling(4).mean() <= av)
+    typen = (("Breakout", brk, L.rolling(10).min() - 0.1 * A), ("Pullback", pul, L.rolling(5).min() - 0.1 * A))
+    res = Hh.rolling(120).max().shift(1).to_numpy()
+    mkt = (sp > sp.rolling(200).mean()).to_numpy()
+    Cv, Hv, Lv, Ov, Av = (x.to_numpy() for x in (C, Hh, L, O, A))
+    n0, N = 253, len(C)
+
+    def sim(mult):
+        out = []
+        for typ, sg, st in typen:
+            ii, jj = np.nonzero(sg.to_numpy()[n0:N - 15])
+            stv, last = st.to_numpy(), {}
+            for i, j in zip(ii + n0, jj):
+                if i - last.get(j, -99) < 14:
+                    continue
+                e, a = Cv[i, j], Av[i, j]
+                stop = min(stv[i, j], e - mult * a)
+                dist = e - stop
+                if not (dist > 0 and dist <= 2 * a):
+                    continue
+                pr = 3.0 if e >= 0.98 * res[i, j] else (res[i, j] - e) / dist
+                if not pr >= 2.0:
+                    continue
+                z2 = e + max(2.0, min(3.0, pr)) * dist
+                ex = Cv[i + 14, j]
+                for k in range(1, 15):
+                    if Lv[i + k, j] <= stop:
+                        ex = min(stop, Ov[i + k, j])
+                        break
+                    if Hv[i + k, j] >= z2:
+                        ex = max(z2, Ov[i + k, j])
+                        break
+                last[j] = i
+                out.append((i, typ, bool(mkt[i]), (ex - e) / dist - 0.002 * e / dist))
+        return pd.DataFrame(out, columns=["i", "typ", "mkt", "r"]).dropna().astype({"mkt": bool})
+
+    def st(d):
+        if len(d) == 0:
+            return None
+        r = d["r"]
+        w, l_ = r[r > 0], r[r <= 0]
+        return (len(d), (r > 0).mean() * 100, float(r.mean()), float(w.sum() / abs(l_.sum())) if len(l_) and l_.sum() else None)
+
+    d = sim(1.5)
+    dm = d[d["mkt"]]
+    cut = n0 + 0.7 * (N - 15 - n0)
+    S["bt"] = [("Alle Signale (ohne Marktfilter)", st(d)), ("Mit Marktfilter (S&P über SMA 200)", st(dm)),
+               ("  davon Breakout", st(dm[dm["typ"] == "Breakout"])), ("  davon Pullback", st(dm[dm["typ"] == "Pullback"])),
+               ("In-Sample (erste 70 % der Zeit, mit Marktfilter)", st(dm[dm["i"] < cut])), ("Out-of-Sample (letzte 30 %, mit Marktfilter)", st(dm[dm["i"] >= cut]))]
+    for m in (1.25, 2.0):
+        x = sim(m)
+        S["bt"].append((f"Sensitivität: Stop {m} ATR (mit Marktfilter)", st(x[x["mkt"]])))
+    S["bt_info"] = f"{len(C.columns)} Aktien, {N - n0 - 15} Handelstage"
+
+
+def zl(n, s):
+    return [esc(n), "–", "–", "–", "–", "–"] if s is None else [esc(n), str(s[0]), f"{s[1]:.0f} %", f"{s[2]:+.2f}", "n/a" if s[3] is None else f"{s[3]:.2f}", f"{s[4]:.0f} %"]
+
+
 def render():
     code, why = S.get("status", (None, "Keine Daten"))
     tit, folge = STATUS.get(code, ("Keine Bewertung möglich", ""))
@@ -483,6 +700,9 @@ def render():
     b.append(f'<div class="status" style="border-left-color:{FARBE[code]}"><span class="dot" style="background:{FARBE[code]}"></span>{esc(tit)}<small style="display:block;font-weight:400">{esc(why)}</small>'
              f'<small style="display:block;font-weight:400">{esc(folge)}</small></div>')
     b.append("<h2>Hinweise / Warnungen</h2><div class=\"box\"><ul>" + ("".join(f"<li>{esc(a)}</li>" for a in S.get("alerts", [])) or "<li>keine aktiven Hinweise</li>") + "</ul></div>")
+    if "aend" in S:
+        b.append('<h2>Was hat sich geändert</h2><div class="box"><ul>' + ("".join(f"<li>{esc(a)}</li>" for a in S["aend"]) or "<li>keine Änderungen</li>") + "</ul><small>"
+                 + (f"Vergleich mit {S['seit']}" if S.get("seit") else "Erster gespeicherter Lauf – Vergleiche ab dem nächsten Handelstag") + "</small></div>")
     b.append("<h2>1 · Marktregime</h2><div class=\"box\">" + "".join(S.get("mk", [])) + "</div>")
     if "sek" in S:
         df = S["sek"]
@@ -497,8 +717,8 @@ def render():
     rows = [[f"<b>{esc(k['t'])}</b>", esc(k["name"]), esc(k["sec"]), f'<span class="cls c{k["cls"][0]}">{esc(k["cls"])}</span>', f"{k['score']:.0f}", esc(k["su"]["typ"]), esc(k["state"]),
              f"{k['su']['entry']:.2f}", f"{k['pl']['stop']:.2f}", f"{k['pl']['z1']:.2f} / {k['pl']['z2']:.2f}", f"{k['pl']['potr']:.1f}", str(k["pl"]["shares"])] for k in kd]
     b.append(tbl(["Ticker", "Name", "Sektor", "Klasse", "Score", "Setup", "Status", "Einstieg", "Stop", "Ziel 1 / 2", "R", "Aktien"], rows) if rows else
-             '<div class="box"><i>Keine Kandidaten, die alle Regeln inkl. Chance-Risiko ≥ 1,5 erfüllen.</i></div>')
-    b.append(f'<div class="box"><small>{S.get("ausg", 0)} Kandidaten wegen Earnings in den nächsten 7 Tagen ausgeschlossen. Klasse „Beobachtung“ = Marktfilter oder Sektor erlaubt keinen Einstieg. {esc(VOR)}</small></div>')
+             '<div class="box"><i>Keine Kandidaten, die alle Regeln inkl. Chance-Risiko ≥ 2,0 erfüllen.</i></div>')
+    b.append(f'<div class="box"><small>{S.get("ausg", 0)} Kandidaten wegen Earnings in den nächsten 14 Tagen (ca. 10 Handelstage) ausgeschlossen, {S.get("zurueck", 0)} wegen Cluster zurückgestellt (max. 2 je Sektor, Korrelation > 0,8). Klasse „Beobachtung“ = Marktfilter oder Sektor erlaubt keinen Einstieg. {esc(VOR)}</small></div>')
     cards, cd = "", []
     for i, k in enumerate(kd[:10]):
         e, pl, su = k["i"], k["pl"], k["su"]
@@ -506,16 +726,17 @@ def render():
         xd = f"{e['exdiv']:%d.%m.%Y}" if e["exdiv"] is not None else "n/a"
         news = "".join(f'<li><a href="{esc(u)}" target="_blank" rel="noopener">{esc(t)}</a></li>' for t, u in e["news"]) or "<li>keine Schlagzeile verfügbar</li>"
         cards += (f'<div class="box sc"><b>{esc(k["t"])}</b> {esc(k["name"])} · {esc(k["sec"])} <span class="cls c{k["cls"][0]}">{esc(k["cls"])}</span> Score {k["score"]:.0f}'
-                  f'<div class="i">Kurs {k["price"]:.2f} ({k["chg"]:+.1f} %) · Volumen {k["vr"]:.1f}× Ø · RSI {k["rsi"]:.0f} · Abstand SMA 20 {k["ext"]:.1f} ATR · 12−1M {k["m121"]:+.0f} % · RS vs. Sektor 1/3/6 M: {k["r1"]:+.0f}/{k["r3"]:+.0f}/{k["r6"]:+.0f} PP</div>'
+                  f'<div class="i">Kurs {k["price"]:.2f} ({k["chg"]:+.1f} %) · Volumen {k["vr"]:.1f}× Ø · RSI {k["rsi"]:.0f} · Abstand SMA 20 {k["ext"]:.1f} ATR · 12−1M {k["m121"]:+.0f} % · Untergruppe {esc(k["sub"])} ({k["subp"] * 100:.0f}. Perz.) · RS vs. Sektor 1/3/6 M: {k["r1"]:+.0f}/{k["r3"]:+.0f}/{k["r6"]:+.0f} PP</div>'
                   f'<p style="margin:6px 0;font-size:.88rem"><b>{esc(su["typ"])}</b> ({esc(k["state"])}): {esc(su["text"])}</p>'
                   f'<div class="kv"><span>Einstieg</span><b>{su["entry"]:.2f}</b><span>Zone</span><b>{su["entry"]:.2f}–{su["entry"] + 0.5 * pl["a"]:.2f}</b>'
                   f'<span>Stop</span><b>{pl["stop"]:.2f} (−{pl["sp"]:.1f} % · {pl["sa"]:.1f} ATR)</b><span>Ziel 1 / 2</span><b>{pl["z1"]:.2f} / {pl["z2"]:.2f}</b>'
                   f'<span>Chance/Risiko</span><b>{pl["potr"]:.1f} R</b><span>Haltedauer</span><b>ca. {pl["days"]} Tage</b>'
                   f'<span>Positionsgröße</span><b>{pl["shares"]} Aktien (Risiko {pl["risk"]:.0f} € = {pl["rp"]} %)</b><span>Earnings / Ex-Div.</span><b>{nxt} / {xd}</b></div>'
-                  f'<canvas id="k{i}" height="130"></canvas><small>Katalysator prüfen:</small><ul>{news}</ul>'
+                  f'<canvas id="k{i}" height="130"></canvas><canvas id="r{i}" height="45"></canvas><canvas id="s{i}" height="45"></canvas><small>Katalysator prüfen:</small><ul>{news}</ul>'
                   f'<small>Quelle: Yahoo Finance, Berechnung {inv.JETZT:%d.%m.%Y %H:%M}. EPS-Revisionen/Guidance nicht verfügbar.</small></div>')
         cd.append(dict(id=f"k{i}", d=[f"{x:%d.%m.}" for x in k["ch"].index], c=inv.ser(k["ch"]), m20=inv.ser(k["m20"]), m50=inv.ser(k["m50"]), m200=inv.ser(k["m200"]),
-                       e=round(su["entry"], 2), s=round(pl["stop"], 2), z1=round(pl["z1"], 2), z2=round(pl["z2"], 2)))
+                       e=round(su["entry"], 2), s=round(pl["stop"], 2), z1=round(pl["z1"], 2), z2=round(pl["z2"], 2),
+                       v=inv.ser(k["vol"] / 1e6), rsi=inv.ser(k["rsis"]), rs=inv.ser(k["rss"] / k["rss"].iloc[0] * 100)))
     b.append("<h2>4 · Setup-Karten</h2>" + (f'<div class="cardg">{cards}</div>' if cards else '<div class="box"><i>Keine Setup-Karten.</i></div>'))
     pos = S.get("pos", [])
     pr = [[f"<b>{esc(r['t'])}</b>", f"{r['e']:.2f}", f"{r['px']:.2f}", f'<span class="{"up" if r["rn"] >= 0 else "dn"}">{r["rn"]:+.2f} R</span>', f"{r['stop']:.2f}",
@@ -535,6 +756,15 @@ def render():
     b.append(f'<h2>7 · Ereigniskalender (10 Handelstage)</h2><div class="box"><ul>{kal}</ul></div>')
     if "jr" in S:
         b.append("<h2>8 · Journal-Auswertung</h2><div class=\"box\">" + "".join(zeile(a, v) for a, v in S["jr"]) + "</div>")
+    if "stats" in S:
+        sn = S.get("sig_n", (0, 0))
+        b.append("<h2>9 · Signal-Tracker (Live-Auswertung)</h2>" + tbl(["Gruppe", "Signale", "Trefferquote", "Ø R (netto)", "Profitfaktor", "Ziel 1 erreicht"], [zl(n, s) for n, s in S["stats"]])
+                 + f'<div class="box"><small>Jedes Signal der Kandidatenliste wird nach Börsenschluss gespeichert und danach mit den Tageskerzen simuliert (Einstieg am Trigger, Stop vor Ziel, 14-Tage-Zeitstopp, Kosten 0,1 % je Seite). '
+                   f'Gespeichert: {sn[0]} Signale, davon {sn[1]} geschlossen. Aussagekräftig erst ab etwa 30 geschlossenen Signalen.</small></div>')
+    if "bt" in S:
+        b.append("<h2>10 · Backtest-Light</h2>" + tbl(["Auswertung", "Signale", "Trefferquote", "Ø R (netto)", "Profitfaktor"], [zl(n, s[:4] + (0,))[:5] if s else zl(n, None)[:5] for n, s in S["bt"]])
+                 + f'<div class="box"><small>Grober Plausibilitätstest ({esc(S.get("bt_info", ""))}): nur Breakout und Pullback mit den Kernregeln (Trend, relative Stärke zum S&P, Liquidität, nicht überdehnt, Kontraktion bzw. Volumen), Einstieg zum Schlusskurs, '
+                   'Kosten 0,1 % je Seite, ein Signal je Aktie und 14 Tage. Schwächen: aktuelle Indexmitglieder (Survivorship-Bias), kein Sektorranking, keine Fundamentaldaten/Earnings-Filter, Signalebene statt Portfolio mit Positionslimits, nur ca. 1 Jahr Daten. Kein Beleg für künftige Erträge.</small></div>')
     b.append('<h2>Konfiguration</h2><div class="box"><small>Datei <b>swing_config.json</b> im Repo (optional). Beispiel:</small><pre style="font-size:.7rem;overflow-x:auto">'
              + esc('{"kapital": 100000, "risiko_pct": 0.75,\n "positionen": [{"ticker": "NVDA", "entry": 180.5, "stop": 172.0, "ziel1": 193.0, "ziel2": 206.0, "stueck": 80, "datum": "2026-12-01"}],\n "journal": [{"ticker": "AAPL", "entry": 200, "stop": 194, "exit": 212, "regelverstoss": false}]}')
              + "</pre></div>")
@@ -546,26 +776,37 @@ def render():
     upd = re.search(r"<script>\(function\(\)\{var b=.*?\}\)\(\);</script>", inv.TPL, re.S).group(0)
     return (f'<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>S&amp;P 500 Swing-Trading</title>'
             f'<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>{css}</head><body>'
-            f'<header class="bar"><div class="in"><span class="brand">S&amp;P 500</span><span class="nav">Swing-Trading</span><div class="acts"><a class="lnk" href="index.html">Markt →</a>'
+            f'<header class="bar"><div class="in"><span class="brand">S&amp;P 500</span><span class="nav">Swing-Trading</span><div class="acts"><a class="lnk" href="heute.html">Heute →</a><a class="lnk" href="index.html">Markt →</a>'
             f'<a class="lnk" href="investor.html">Investor →</a><button class="upd" id="upd" type="button">⟳ Update</button></div><span class="stand">Stand {inv.JETZT:%d.%m.%Y %H:%M} · Daten Yahoo Finance (ggf. verzögert) · '
             f'<a href="swing.csv">CSV</a> · Regelbasierte Entscheidungshilfe, keine Anlageberatung</span></div></header><main>{"".join(b)}</main>{upd.replace("__TOKEN__", os.environ.get("DASH_TOKEN", ""))}'
-            f'<script>const D={json.dumps(cd)};Chart.defaults.font.family="Helvetica Neue,Helvetica,Arial,sans-serif";Chart.defaults.color="#5b636a";Chart.defaults.borderColor="#eef1f4";'
-            'const L=(l,d,c,w,x)=>Object.assign({label:l,data:d,borderColor:c,borderWidth:w||1.2,pointRadius:0,tension:0},x||{});'
-            'D.forEach(k=>{const n=k.d.length,f=v=>Array(n).fill(v);new Chart(document.getElementById(k.id),{type:"line",data:{labels:k.d,datasets:[L("Kurs",k.c,"#232a31",1.6),L("SMA 20",k.m20,"#6001d2"),L("SMA 50",k.m50,"#ff9500"),L("SMA 200",k.m200,"#9aa0a6"),'
-            'L("Einstieg",f(k.e),"#1f6fd1",1,{borderDash:[4,3]}),L("Stop",f(k.s),"#d92d20",1,{borderDash:[4,3]}),L("Ziel 1",f(k.z1),"#0d8a4c",1,{borderDash:[4,3]}),L("Ziel 2",f(k.z2),"#0d8a4c",1,{borderDash:[2,3]})]},'
-            'options:{responsive:true,interaction:{mode:"index",intersect:false},scales:{x:{ticks:{maxTicksLimit:5}}},plugins:{legend:{display:false}}}})});</script></body></html>')
+            f'<script>const D={json.dumps(cd)};' + CHART_JS + '</script></body></html>')
+
+
+CHART_JS = r"""const dk=matchMedia("(prefers-color-scheme: dark)").matches,TX=dk?"#e6e9ec":"#232a31",PU=dk?"#b794ff":"#6001d2";
+Chart.defaults.font.family="Helvetica Neue,Helvetica,Arial,sans-serif";Chart.defaults.color=dk?"#9aa4af":"#5b636a";Chart.defaults.borderColor=dk?"#26303a":"#eef1f4";
+const L=(l,d,c,w,x)=>Object.assign({label:l,data:d,borderColor:c,borderWidth:w||1.2,pointRadius:0,tension:0},x||{});
+const base={responsive:true,interaction:{mode:"index",intersect:false},plugins:{legend:{display:false}}};
+D.forEach(k=>{const n=k.d.length,f=v=>Array(n).fill(v),mv=Math.max(...k.v.filter(x=>x!==null)),id=k.id.slice(1);
+new Chart(document.getElementById(k.id),{type:"bar",data:{labels:k.d,datasets:[
+{label:"Volumen (Mio.)",data:k.v,yAxisID:"v",backgroundColor:dk?"#3a4553":"#dfe3e8",order:5},
+L("Kurs",k.c,TX,1.6,{type:"line",order:1}),L("SMA 20",k.m20,PU,1.2,{type:"line"}),L("SMA 50",k.m50,"#ff9500",1.2,{type:"line"}),L("SMA 200",k.m200,"#9aa0a6",1.2,{type:"line"}),
+L("Einstieg",f(k.e),"#1f6fd1",1,{borderDash:[4,3],type:"line"}),L("Stop",f(k.s),"#d92d20",1,{borderDash:[4,3],type:"line"}),L("Ziel 1",f(k.z1),"#0d8a4c",1,{borderDash:[4,3],type:"line"}),L("Ziel 2",f(k.z2),"#0d8a4c",1,{borderDash:[2,3],type:"line"})]},
+options:Object.assign({},base,{scales:{x:{ticks:{maxTicksLimit:5}},v:{display:false,position:"right",max:mv*4,min:0}}})});
+new Chart(document.getElementById("r"+id),{type:"line",data:{labels:k.d,datasets:[L("RSI(14)",k.rsi,PU,1.2),L("70",f(70),"#d92d20",.8,{borderDash:[3,3]}),L("30",f(30),"#0d8a4c",.8,{borderDash:[3,3]})]},options:Object.assign({},base,{scales:{x:{display:false},y:{min:10,max:90,ticks:{stepSize:20}}}})});
+new Chart(document.getElementById("s"+id),{type:"line",data:{labels:k.d,datasets:[L("RS-Linie vs. S&P 500",k.rs,TX,1.2)]},options:Object.assign({},base,{scales:{x:{display:false}}})})});"""
 
 
 EXTRA = (".tbl{border-collapse:collapse;font-size:.78rem;width:100%}.tbl th{color:var(--m);font-weight:600;text-align:left;padding:5px 6px;white-space:nowrap}"
          ".tbl td{padding:6px;border-top:1px solid #f0f2f4;vertical-align:top}.cardg{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:10px}"
          ".kv{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-size:.82rem;margin:6px 0}.kv span{color:var(--m)}"
-         ".cls{border-radius:999px;padding:2px 9px;font-size:.72rem;font-weight:700;background:#eceff1;color:var(--m)}.cA{background:#e3f4ea;color:var(--up)}.cB{background:#fff4d6;color:#8a6100}"
+         ".cls{border-radius:999px;padding:2px 9px;font-size:.72rem;font-weight:700;background:rgba(120,130,140,.18);color:var(--m)}.cA{background:rgba(13,138,76,.16);color:var(--up)}.cB{background:rgba(224,176,0,.2);color:#b78a00}"
          ".i{color:var(--m);font-size:.8rem}.sc small{display:block}pre{margin:6px 0}")
 
 
 def main():
     out = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--out=")), "swing.html")
     S["cfg"] = config()
+    S["hist"] = hist_laden()
 
     def arbeit():
         inv.vorladen()
@@ -574,7 +815,7 @@ def main():
         except Exception:
             S["fx"] = 1.08
             FEHLER.append("EUR/USD nicht verfügbar, 1,08 angenommen")
-        for f in (laden, markt, sektoren, screen, positionen, kalender, journal):
+        for f in (laden, markt, sektoren, screen, positionen, kalender, journal, tracker, backtest):
             f()
 
     th = threading.Thread(target=arbeit, daemon=True)
@@ -594,8 +835,14 @@ def main():
           "kandidaten": [dict(t=k["t"], typ=k["su"]["typ"], trig=round(float(k["su"]["trig"]), 2), entry=round(float(k["su"]["entry"]), 2),
                               stop=round(float(k["pl"]["stop"]), 2), z1=round(float(k["pl"]["z1"]), 2), z2=round(float(k["pl"]["z2"]), 2),
                               cls=k["cls"], erreicht=bool(k["su"]["reached"])) for k in S.get("kand", [])],
-          "positionen": [dict(t=r["t"], stop=float(r["stop"]), z1=r["z1"], z2=r["z2"]) for r in S.get("pos", [])]}
+          "positionen": [dict(t=r["t"], stop=float(r["stop"]), z1=r["z1"], z2=r["z2"]) for r in S.get("pos", [])],
+          "titel": STATUS.get(S.get("status", (None,))[0], ("",))[0], "text": S.get("status", (None, ""))[1], "alerts": S.get("alerts", []),
+          "aenderungen": S.get("aend", []), "seit": S.get("seit"), "kalender": [[f"{d:%Y-%m-%d %H:%M}", x] for d, x in S.get("kal", [])],
+          "top": [dict(t=k["t"], cls=k["cls"], typ=k["su"]["typ"], state=k["state"], entry=round(float(k["su"]["entry"]), 2), stop=round(float(k["pl"]["stop"]), 2),
+                       z1=round(float(k["pl"]["z1"]), 2), z2=round(float(k["pl"]["z2"]), 2), score=round(k["score"])) for k in S.get("kand", [])[:3]],
+          "pos_warn": [dict(t=r["t"], w=r["w"]) for r in S.get("pos", []) if r["w"]]}
     p.with_name("swing_state.json").write_text(json.dumps(st), encoding="utf-8")
+    p.with_name("swing_history.json").write_text(json.dumps(S["hist"]), encoding="utf-8")
     print(f"gespeichert: {p.resolve()} ({len(S.get('kand', []))} Kandidaten, {len(FEHLER)} Fehler)")
     for f in FEHLER:
         print("  Fehler:", f)
