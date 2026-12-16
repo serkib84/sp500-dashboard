@@ -777,7 +777,7 @@ def render():
     return (f'<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>S&amp;P 500 Swing-Trading</title>'
             f'<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>{css}</head><body>'
             f'<header class="bar"><div class="in"><span class="brand">S&amp;P 500</span><span class="nav">Swing-Trading</span><div class="acts"><a class="lnk" href="heute.html">Heute →</a><a class="lnk" href="index.html">Markt →</a>'
-            f'<a class="lnk" href="investor.html">Investor →</a><button class="upd" id="upd" type="button">⟳ Update</button></div><span class="stand">Stand {inv.JETZT:%d.%m.%Y %H:%M} · Daten Yahoo Finance (ggf. verzögert) · '
+            f'<a class="lnk" href="investor.html">Investor →</a><a class="lnk" href="optionen.html">Optionen →</a><button class="upd" id="upd" type="button">⟳ Update</button></div><span class="stand">Stand {inv.JETZT:%d.%m.%Y %H:%M} · Daten Yahoo Finance (ggf. verzögert) · '
             f'<a href="swing.csv">CSV</a> · Regelbasierte Entscheidungshilfe, keine Anlageberatung</span></div></header><main>{"".join(b)}</main>{upd.replace("__TOKEN__", os.environ.get("DASH_TOKEN", ""))}'
             f'<script>const D={json.dumps(cd)};' + CHART_JS + '</script></body></html>')
 

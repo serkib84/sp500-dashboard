@@ -707,7 +707,7 @@ h2{font-size:1.2rem;font-weight:700;margin:24px 0 8px}
 ul{margin:4px 0;padding-left:18px;font-size:.85rem}
 @media print{.rng,.bar{display:none}}
 </style></head><body>
-<header class="bar"><div class="in"><span class="brand">S&amp;P 500</span><span class="nav">Investor-Dashboard</span><div class="acts"><a class="lnk" href="heute.html">Heute →</a><a class="lnk" href="index.html">Markt →</a><a class="lnk" href="swing.html">Swing →</a><button class="upd" id="upd" type="button">⟳ Update</button></div><span class="stand">Stand __STAND__</span></div></header>
+<header class="bar"><div class="in"><span class="brand">S&amp;P 500</span><span class="nav">Investor-Dashboard</span><div class="acts"><a class="lnk" href="heute.html">Heute →</a><a class="lnk" href="index.html">Markt →</a><a class="lnk" href="swing.html">Swing →</a><a class="lnk" href="optionen.html">Optionen →</a><button class="upd" id="upd" type="button">⟳ Update</button></div><span class="stand">Stand __STAND__</span></div></header>
 <main>
 <div class="sub"><a href="investor.csv">CSV-Export</a> · PDF: Teilen → Drucken · Entscheidungshilfe, keine Anlageberatung</div>
 <div class="status" style="border-left-color:__SC__">__STATUS__</div>

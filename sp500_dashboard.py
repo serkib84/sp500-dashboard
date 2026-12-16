@@ -626,7 +626,7 @@ h2,.haupt{font-size:1.2rem;font-weight:700;margin:22px 0 8px}
 </style>
 <meta http-equiv="refresh" content="900">
 </head><body>
-<header class="bar"><div class="in"><span class="brand">S&amp;P 500</span><span class="nav">Märkte-Dashboard</span><div class="acts"><a class="lnk" href="heute.html">Heute →</a><a class="lnk" href="investor.html">Investor →</a><a class="lnk" href="swing.html">Swing →</a><button class="upd" id="upd" type="button">⟳ Update</button></div><span class="stand">Stand: __STAND__</span></div></header>
+<header class="bar"><div class="in"><span class="brand">S&amp;P 500</span><span class="nav">Märkte-Dashboard</span><div class="acts"><a class="lnk" href="heute.html">Heute →</a><a class="lnk" href="investor.html">Investor →</a><a class="lnk" href="swing.html">Swing →</a><a class="lnk" href="optionen.html">Optionen →</a><button class="upd" id="upd" type="button">⟳ Update</button></div><span class="stand">Stand: __STAND__</span></div></header>
 <main>
 __GAUGE__
 <h2 class="haupt">Was bewegt den Markt heute?</h2>

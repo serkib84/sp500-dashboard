@@ -39,7 +39,7 @@ def karte(titel, link, st, zeile):
 
 
 def main():
-    ix, iv, sw = laden("index_state.json"), laden("investor_state.json"), laden("swing_state.json")
+    ix, iv, sw, op = laden("index_state.json"), laden("investor_state.json"), laden("swing_state.json"), laden("optionen_state.json")
     jetzt = pd.Timestamp.now(tz="Europe/Berlin")
     b = []
     b.append('<h2>Ampeln</h2>')
@@ -48,7 +48,8 @@ def main():
     sws = dict(sw or {})
     sws["code"] = sws.get("status")
     b.append(karte("Swing-Dashboard", "swing.html", sws, f'{sws.get("titel", "")} – {sws.get("text", "")}'))
-    al = [("Swing", a) for a in (sw or {}).get("alerts", [])] + [("Investor", a) for a in (iv or {}).get("alerts", [])]
+    b.append(karte("Optionen-Dashboard", "optionen.html", op, f'{(op or {}).get("titel", "")} – {(op or {}).get("text", "")}'))
+    al = [("Optionen", a) for a in (op or {}).get("alerts", [])] + [("Swing", a) for a in (sw or {}).get("alerts", [])] + [("Investor", a) for a in (iv or {}).get("alerts", [])]
     b.append('<h2>Aktive Hinweise</h2><div class="box"><ul>' + ("".join(f"<li><b>{e(q)}:</b> {e(a)}</li>" for q, a in al) or "<li>keine aktiven Hinweise</li>") + "</ul></div>")
     if sw:
         aend = sw.get("aenderungen", [])
@@ -76,7 +77,7 @@ def main():
     upd = re.search(r"<script>\(function\(\)\{var b=.*?\}\)\(\);</script>", inv.TPL, re.S).group(0).replace("__TOKEN__", os.environ.get("DASH_TOKEN", ""))
     seite = (f'<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>S&amp;P 500 Heute</title>{css}'
              f'<meta http-equiv="refresh" content="900"></head><body><header class="bar"><div class="in"><span class="brand">S&amp;P 500</span><span class="nav">Heute wichtig</span>'
-             f'<div class="acts"><a class="lnk" href="index.html">Markt →</a><a class="lnk" href="investor.html">Investor →</a><a class="lnk" href="swing.html">Swing →</a>'
+             f'<div class="acts"><a class="lnk" href="index.html">Markt →</a><a class="lnk" href="investor.html">Investor →</a><a class="lnk" href="swing.html">Swing →</a><a class="lnk" href="optionen.html">Optionen →</a>'
              f'<button class="upd" id="upd" type="button">⟳ Update</button></div><span class="stand">Stand {jetzt:%d.%m.%Y %H:%M} · Zusammenfassung der drei Dashboards · '
              f'keine Anlageberatung</span></div></header><main>{"".join(b)}</main>{upd}</body></html>')
     (D / "heute.html").write_text(seite, encoding="utf-8")
