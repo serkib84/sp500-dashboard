@@ -51,10 +51,23 @@ jobs:
           for f in swing.html swing.csv swing_state.json swing_history.json; do
             curl -fsSL "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/$f" -o "public/$f" || true
           done
+      - name: Optionsverlauf laden
+        run: curl -fsSL "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/optionen_history.json" -o optionen_history.json || true
+      - name: Optionen-Dashboard neu bauen
+        id: optionen
+        if: (github.event_name == 'workflow_dispatch' && github.event.inputs.investor != 'false') || github.event.schedule == '30 22 * * 1-5'
+        continue-on-error: true
+        run: python optionen_dashboard.py --out=public/optionen.html
+      - name: Optionen-Dashboard vom letzten Stand übernehmen (falls Neuaufbau fehlschlug)
+        if: steps.optionen.outcome == 'failure'
+        run: |
+          for f in optionen.html optionen.csv optionen_state.json optionen_history.json; do
+            curl -fsSL "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/$f" -o "public/$f" || true
+          done
       - name: Investor-Dashboard vom letzten Stand übernehmen (stündliche Läufe)
         if: github.event.inputs.investor == 'false' || (github.event_name == 'schedule' && github.event.schedule != '30 22 * * 1-5')
         run: |
-          for f in investor.html investor.csv investor_state.json swing.html swing.csv swing_state.json swing_history.json; do
+          for f in investor.html investor.csv investor_state.json swing.html swing.csv swing_state.json swing_history.json optionen.html optionen.csv optionen_state.json optionen_history.json; do
             curl -fsSL "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/$f" -o "public/$f" || true
           done
       - name: Heute-Seite bauen
