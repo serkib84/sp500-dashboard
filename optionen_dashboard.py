@@ -60,6 +60,28 @@ def bs(s0, k, t, r, v, cp):
             s0 * npdf(d1) * math.sqrt(t) / 100, cp * e * t * ncdf(cp * d2) / 100)
 
 
+def iv_solve(pr, s0, k, t, r, cp):
+    """Implizite Vola aus dem Preis (Bisektion), unabhängig von der oft unbrauchbaren Yahoo-IV."""
+    if t <= 1e-6 or pr <= 0:
+        return None
+    lo, hi = 0.02, 4.0
+    if bs(s0, k, t, r, lo, cp)[0] > pr or bs(s0, k, t, r, hi, cp)[0] < pr:
+        return None
+    for _ in range(50):
+        m = (lo + hi) / 2
+        lo, hi = (lo, m) if bs(s0, k, t, r, m, cp)[0] > pr else (m, hi)
+    return (lo + hi) / 2
+
+
+def riv(row, cp, spot, t, r):
+    v = float(row["impliedVolatility"]) if pd.notna(row["impliedVolatility"]) else 0.0
+    return v if v >= 0.05 else iv_solve(mid(row), spot, float(row["strike"]), t, r, cp)
+
+
+def sp_txt(lg):
+    return "keine Quote" if lg["sp"] >= 900 else f"Spread {lg['sp']:.0f} %"
+
+
 def config():
     c = {k: (dict(v) if isinstance(v, dict) else list(v) if isinstance(v, list) else v) for k, v in DEF.items()}
     try:
@@ -119,12 +141,14 @@ def spr(r):
     return (float(r["ask"]) - float(r["bid"])) / m * 100 if m > 0 and float(r["ask"]) > 0 else 999.0
 
 
-def atm_iv(c, p, spot):
+def atm_iv(c, p, spot, t):
     v = []
-    for df in (c, p):
-        d = df[df["impliedVolatility"] > 0.01]
+    for df, cp in ((c, 1), (p, -1)):
+        d = df[(df["strike"] - spot).abs() <= spot * 0.1]
         if len(d):
-            v.append(float(d.loc[(d["strike"] - spot).abs().idxmin(), "impliedVolatility"]))
+            x = riv(d.loc[(d["strike"] - spot).abs().idxmin()], cp, spot, t, S["cfg"]["zins"])
+            if x:
+                v.append(x)
     return float(np.mean(v)) if v else None
 
 
@@ -134,7 +158,7 @@ def iv30(t, spot):
     pts = []
     for e in ([lo[-1]] if lo else []) + ([hi[0]] if hi else []):
         c, p = kette(t, e)
-        v = atm_iv(c, p, spot)
+        v = atm_iv(c, p, spot, dte(e) / 365)
         if v:
             pts.append((dte(e) / 365, v))
     if not pts:
@@ -220,8 +244,12 @@ def analyse(t):
         ivc = iv30(t, spot)
     except Exception as e:
         FEHLER.append(f"{t}: Optionskette {type(e).__name__}")
+    if ivc is not None and ivc < 0.05:
+        ivc = None
     heute = px.index[-1].strftime("%Y-%m-%d")
     own = h["iv"].setdefault(t, {})
+    for kk in [kk for kk, vv in own.items() if vv < 0.05]:
+        del own[kk]
     if ivc and S["schreiben"]:
         own[heute] = round(ivc, 4)
     ivs, quelle = None, "eigene Historie"
@@ -261,8 +289,8 @@ def near(df, k):
 def by_delta(df, cp, t, spot, r, target):
     best = None
     for _, row in df.iterrows():
-        v = float(row["impliedVolatility"])
-        if v < 0.01:
+        v = riv(row, cp, spot, t, r)
+        if not v:
             continue
         d = abs(bs(spot, float(row["strike"]), t, r, v, cp)[1])
         if best is None or abs(d - target) < best[0]:
@@ -278,9 +306,10 @@ def payoff(legs, st, r):
     return tot
 
 
-def mkleg(cp, row, q, exp, tl=0.0):
+def mkleg(cp, row, q, exp, tl=0.0, iv=0.25):
     oi = row.get("openInterest", 0)
-    return dict(cp=cp, K=float(row["strike"]), q=q, px=mid(row), iv=float(row["impliedVolatility"]), Tl=tl, exp=exp, oi=float(oi) if pd.notna(oi) else 0.0, sp=spr(row))
+    return dict(cp=cp, K=float(row["strike"]), q=q, px=mid(row), iv=float(iv), Tl=tl, exp=exp, oi=float(oi) if pd.notna(oi) else 0.0, sp=spr(row),
+                qt=float(row["bid"]) > 0 and float(row["ask"]) > 0)
 
 
 def plan(a):
@@ -295,26 +324,30 @@ def plan(a):
     e1 = min(ex, key=lambda e: abs(dte(e) - cfg["dte_ziel"]))
     c1, p1 = kette(t, e1)
     tt, w = dte(e1) / 365, spot * cfg["breite_pct"] / 100
+
+    def ML(cp, row, q, exp, tl=0.0):
+        return mkleg(cp, row, q, exp, tl, riv(row, cp, spot, dte(exp) / 365, r) or a["sig"])
+
     ds, legs = cfg["delta_short"], []
     if strat in ("Bull Put Spread", "Iron Condor"):
         s_ = by_delta(p1, -1, tt, spot, r, ds)
-        legs += [mkleg(-1, s_, -1, e1), mkleg(-1, near(p1[p1["strike"] < s_["strike"]], s_["strike"] - w), 1, e1)]
+        legs += [ML(-1, s_, -1, e1), ML(-1, near(p1[p1["strike"] < s_["strike"]], s_["strike"] - w), 1, e1)]
     if strat in ("Bear Call Spread", "Iron Condor"):
         s_ = by_delta(c1, 1, tt, spot, r, ds)
-        legs += [mkleg(1, s_, -1, e1), mkleg(1, near(c1[c1["strike"] > s_["strike"]], s_["strike"] + w), 1, e1)]
+        legs += [ML(1, s_, -1, e1), ML(1, near(c1[c1["strike"] > s_["strike"]], s_["strike"] + w), 1, e1)]
     if strat == "Bull Call Spread":
         l_ = by_delta(c1, 1, tt, spot, r, 0.55)
-        legs = [mkleg(1, l_, 1, e1), mkleg(1, near(c1[c1["strike"] > l_["strike"]], l_["strike"] + w), -1, e1)]
+        legs = [ML(1, l_, 1, e1), ML(1, near(c1[c1["strike"] > l_["strike"]], l_["strike"] + w), -1, e1)]
     if strat == "Bear Put Spread":
         l_ = by_delta(p1, -1, tt, spot, r, 0.55)
-        legs = [mkleg(-1, l_, 1, e1), mkleg(-1, near(p1[p1["strike"] < l_["strike"]], l_["strike"] - w), -1, e1)]
+        legs = [ML(-1, l_, 1, e1), ML(-1, near(p1[p1["strike"] < l_["strike"]], l_["strike"] - w), -1, e1)]
     if strat == "Calendar Spread":
         k0 = near(c1, spot)
         far = [e for e in tk(t).options if dte(e) >= dte(e1) + 25]
         if not far:
             return None
         c2, _ = kette(t, far[0])
-        legs = [mkleg(1, k0, -1, e1), mkleg(1, c2[c2["strike"] == k0["strike"]].iloc[0], 1, far[0], (dte(far[0]) - dte(e1)) / 365)]
+        legs = [ML(1, k0, -1, e1), ML(1, c2[c2["strike"] == k0["strike"]].iloc[0], 1, far[0], (dte(far[0]) - dte(e1)) / 365)]
     grid = np.linspace(0.6 * spot, 1.4 * spot, 161)
     pnl = np.array([payoff(legs, x, r) for x in grid])
     sg = a["sig"]
@@ -323,6 +356,8 @@ def plan(a):
     wt /= wt.sum()
     pop, ev = float(wt[pnl > 0].sum()), float((wt * pnl).sum())
     maxp, maxl = float(pnl.max()), float(-pnl.min())
+    if not (maxp > 0 and maxl > 0 and math.isfinite(maxp + maxl)):
+        raise ValueError("unplausibler Payoff (Datenqualität: IV/Quotes prüfen)")
     credit = -sum(lg["q"] * lg["px"] for lg in legs)
     be = [round(float(grid[i]), 2) for i in np.nonzero(np.diff(np.sign(pnl)))[0]]
     em = spot * sg * math.sqrt(tt)
@@ -348,10 +383,11 @@ def plan(a):
            ((a["reg"] == "verkaufen") == credit_strat and a["reg"] != "neutral", f"Regime {a['reg']} (Percentile {a['k']['pct']:.0f}, Rank {a['k']['rank']:.0f}) – {'Credit' if credit_strat else 'Debit'}-Strategie"),
            ((all(abs(lg["K"] - spot) >= em for lg in shorts)) if credit_strat and shorts else all(abs(b - spot) <= em for b in be),
             f"Erwartete Bewegung ±{em:.2f} ({em / spot * 100:.1f} %): " + ("Short-Strikes außerhalb" if credit_strat else "Breakeven innerhalb")),
-           (all(lg["oi"] >= cfg["min_oi"] and lg["sp"] <= cfg["max_spread_pct"] for lg in legs),
-            "Open Interest/Spread je Leg: " + ", ".join(f"{lg['K']:.0f}{'C' if lg['cp'] == 1 else 'P'}: OI {lg['oi']:,.0f}, Spread {lg['sp']:.0f} %" for lg in legs) + (f" · {wall}" if wall else ""))]
+           (all(lg["qt"] for lg in legs) and all(lg["oi"] >= cfg["min_oi"] and lg["sp"] <= cfg["max_spread_pct"] for lg in legs),
+            ("Keine Live-Quotes (bid/ask = 0, Börse vermutlich geschlossen): Preise = letzter Handel, Spread nicht prüfbar. " if not all(lg["qt"] for lg in legs) else "")
+            + "Open Interest/Spread je Leg: " + ", ".join(f"{lg['K']:.0f}{'C' if lg['cp'] == 1 else 'P'}: OI {lg['oi']:,.0f}, {sp_txt(lg)}" for lg in legs) + (f" · {wall}" if wall else ""))]
     tick = [f"{'SELL' if lg['q'] < 0 else 'BUY'} {n or 1}x {t} {pd.Timestamp(lg['exp']):%d%b%y}".upper() + f" {lg['K']:g} {'CALL' if lg['cp'] == 1 else 'PUT'} @ {lg['px']:.2f}" for lg in legs]
-    return dict(strat=strat, legs=legs, credit=credit, maxp=maxp, maxl=maxl, pop=pop, ev=ev, be=be, em=em, n=n, loss_eur=loss_eur, exp=e1, dte=dte(e1), chk=chk,
+    return dict(delayed=not all(lg["qt"] for lg in legs), strat=strat, legs=legs, credit=credit, maxp=maxp, maxl=maxl, pop=pop, ev=ev, be=be, em=em, n=n, loss_eur=loss_eur, exp=e1, dte=dte(e1), chk=chk,
                 ok=gesamt <= cfg["kapital"] * cfg["gesamt_limit_pct"] / 100, gesamt=gesamt, ticket="\n".join(tick) + "\nLimit-Order, Ausführung manuell", w=round(w, 2),
                 pf=dict(x=[round(float(v), 2) for v in grid[::2]], y=[round(float(v) * 100 / fx) for v in pnl[::2]], d=[round(float(v), 3) for v in (wt / wt.max())[::2]]),
                 oi=dict(k=[float(s_) for s_ in stk], c=[float(oic.get(s_, 0)) for s_ in stk], p=[float(oip.get(s_, 0)) for s_ in stk], spot=round(spot, 2)))
@@ -378,7 +414,7 @@ def positionen():
                 continue
             row = row.iloc[0]
             q, ent, T = float(lg["menge"]), float(lg["preis"]), max(dte(lg["verfall"]), 0) / 365
-            v = float(row["impliedVolatility"]) or 0.25
+            v = riv(row, cp, spot, T, cfg["zins"]) or 0.25
             _, d_, g_, th, ve, rh = bs(spot, float(lg["strike"]), T, cfg["zins"], v, cp)
             for k_, x in zip(("delta", "gamma", "theta", "vega", "rho"), (d_, g_, th, ve, rh)):
                 g[k_] += q * 100 * x
@@ -442,6 +478,7 @@ def kandidaten():
             a["plan"] = plan(a)
         except Exception as e:
             a["plan"] = None
+            a["plan_fehler"] = f"Plan nicht möglich: {e}"
             FEHLER.append(f"{a['t']}: Trade-Plan {type(e).__name__} {str(e)[:50]}")
     res.sort(key=lambda a: ({"G": 0, "Y": 1, "R": 2}[a["amp"]], -(a["k"]["pct"] if a["k"] else 0)))
     S["cand"] = res
@@ -590,12 +627,13 @@ def render():
     for a in cand:
         p = a.get("plan")
         if not p:
-            plans += f'<div class="pln" id="pln-{esc(a["t"])}" hidden><div class="box"><b>{esc(a["t"])}</b>: kein Trade-Vorschlag (Regime {esc(a["reg"])}, Meinung {esc(a["view"])}). {esc(a["regel"])}</div></div>'
+            plans += f'<div class="pln" id="pln-{esc(a["t"])}" hidden><div class="box"><b>{esc(a["t"])}</b>: kein Trade-Vorschlag (Regime {esc(a["reg"])}, Meinung {esc(a["view"])}). {esc(a.get("plan_fehler", ""))} {esc(a["regel"])}</div></div>'
             continue
-        legs = "".join(f'<div class="r"><div class="n">{"SELL" if lg["q"] < 0 else "BUY"} {pd.Timestamp(lg["exp"]):%d.%m.%y} {lg["K"]:g} {"Call" if lg["cp"] == 1 else "Put"}</div><div class="v">{lg["px"]:.2f}</div><div class="i">IV {lg["iv"] * 100:.0f} % · OI {lg["oi"]:,.0f} · Spread {lg["sp"]:.0f} %</div></div>' for lg in p["legs"])
+        legs = "".join(f'<div class="r"><div class="n">{"SELL" if lg["q"] < 0 else "BUY"} {pd.Timestamp(lg["exp"]):%d.%m.%y} {lg["K"]:g} {"Call" if lg["cp"] == 1 else "Put"}</div><div class="v">{lg["px"]:.2f}</div><div class="i">IV {lg["iv"] * 100:.0f} % · OI {lg["oi"]:,.0f} · {sp_txt(lg)}</div></div>' for lg in p["legs"])
+        wn = '<small style="display:block"><b>Preise = letzter Handelskurs (keine Live-Quotes): vor einer Order mit der aktuellen Kette prüfen.</b></small>' if p["delayed"] else ""
         chk = "".join(f"<li>{'✅' if ok else '⚠️'} {esc(tx)}</li>" for ok, tx in p["chk"])
         plans += (f'<div class="pln" id="pln-{esc(a["t"])}" hidden><div class="status" style="border-left-color:{FARBE[a["amp"]]}">{dot(a["amp"])}<b>{esc(a["t"])}</b>: {esc(p["strat"])} · Meinung {esc(a["view"])} · Regime {esc(a["reg"])}'
-                  f'<small style="display:block;font-weight:400">Begründung: {esc(a["regel"])}</small></div><div class="box">{legs}</div>'
+                  f'<small style="display:block;font-weight:400">Begründung: {esc(a["regel"])}</small>{wn}</div><div class="box">{legs}</div>'
                   f'<div class="box"><b>Risiko &amp; Größe</b><div class="r"><div class="n">Prämie (netto, je Aktie)</div><div class="v">{p["credit"]:+.2f}</div><div class="i">{"Credit" if p["credit"] > 0 else "Debit"}</div></div>'
                   f'<div class="r"><div class="n">Max. Gewinn / Max. Verlust (je Kontrakt)</div><div class="v">{p["maxp"] * 100:,.0f} / {p["maxl"] * 100:,.0f} $</div><div class="i">Chance-Risiko {p["maxp"] / max(p["maxl"], 1e-9):.2f} · Breakeven {", ".join(f"{b:g}" for b in p["be"])}</div></div>'
                   f'<div class="r"><div class="n">Gewinnwahrscheinlichkeit / Erwartungswert</div><div class="v">{p["pop"] * 100:.0f} % / {p["ev"] * 100:+,.0f} $</div><div class="i">Näherung: lognormal mit ATM-IV, vor Kosten</div></div>'
