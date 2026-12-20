@@ -106,6 +106,7 @@ def hist_laden():
         FEHLER.append(f"optionen_history.json: {type(e).__name__}")
     h.setdefault("iv", {})
     h.setdefault("paper", [])
+    h.setdefault("pc", {})
     return h
 
 
@@ -250,6 +251,17 @@ def analyse(t):
     own = h["iv"].setdefault(t, {})
     for kk in [kk for kk, vv in own.items() if vv < 0.05]:
         del own[kk]
+    pc, pcp = None, None
+    try:
+        pc = pcr(t)
+    except Exception:
+        pass
+    if pc:
+        ph = h["pc"].setdefault(t, {})
+        if S["schreiben"]:
+            ph[heute] = round(pc[0], 3)
+        if len(ph) >= 20:
+            pcp = float((np.array(list(ph.values())) < pc[0]).mean() * 100)
     if ivc and S["schreiben"]:
         own[heute] = round(ivc, 4)
     ivs, quelle = None, "eigene Historie"
@@ -272,7 +284,7 @@ def analyse(t):
         xd = pd.Timestamp(xdd).normalize() if xdd else None
     except Exception:
         pass
-    a = dict(t=t, spot=spot, trend=trend, px=px, ivc=ivc, quelle=quelle, k=k, earn=earn, xd=xd, rv20=float(rv20.iloc[-1]), rv60=float((np.log(px).diff().rolling(60).std() * math.sqrt(252)).iloc[-1]),
+    a = dict(pc=pc, pcp=pcp, t=t, spot=spot, trend=trend, px=px, ivc=ivc, quelle=quelle, k=k, earn=earn, xd=xd, rv20=float(rv20.iloc[-1]), rv60=float((np.log(px).diff().rolling(60).std() * math.sqrt(252)).iloc[-1]),
              view=VIEW[trend], sig=ivc or (k["iv"] if k else 0.25))
     if k:
         a["reg"], a["amp"], a["regel"] = bewerte(k, earn, cfg)
@@ -280,6 +292,26 @@ def analyse(t):
     else:
         a["reg"], a["amp"], a["regel"], a["zuverl"] = "neutral", "Y", f"IV-Historie fehlt (wächst täglich, {len(own)} Tage gespeichert; ab {cfg['min_hist']} Tagen verlässlich)", False
     return a
+
+
+def pcr(t):
+    """Put/Call-Ratio aus der Optionskette (Open Interest und Volumen, Verfälle 5-60 Tage)."""
+    po = co = pv = cv = 0.0
+    for e in [e for e in tk(t).options if 5 <= dte(e) <= 60][:3]:
+        c, p = kette(t, e)
+        po, co = po + float(p["openInterest"].fillna(0).sum()), co + float(c["openInterest"].fillna(0).sum())
+        pv, cv = pv + float(p["volume"].fillna(0).sum()), cv + float(c["volume"].fillna(0).sum())
+    return (po / co, pv / cv if cv > 0 else None) if co > 0 else None
+
+
+def pc_txt(a):
+    pc, p = a.get("pc"), a.get("pcp")
+    if not pc:
+        return "Put/Call: keine Daten"
+    s = f"Put/Call OI {pc[0]:.2f}" + (f", Volumen {pc[1]:.2f}" if pc[1] is not None else "")
+    if p is None:
+        return s + " (Einordnung ab 20 gespeicherten Tagen; Kontext, kein Signal)"
+    return s + f" · Perzentil {p:.0f} der eigenen Historie: " + ("viel Absicherung (kontraindikativ eher bullisch)" if p > 80 else "wenig Absicherung (Vorsicht)" if p < 20 else "normal") + " · Kontext, kein Signal"
 
 
 def near(df, k):
@@ -385,7 +417,7 @@ def plan(a):
             f"Erwartete Bewegung ±{em:.2f} ({em / spot * 100:.1f} %): " + ("Short-Strikes außerhalb" if credit_strat else "Breakeven innerhalb")),
            (all(lg["qt"] for lg in legs) and all(lg["oi"] >= cfg["min_oi"] and lg["sp"] <= cfg["max_spread_pct"] for lg in legs),
             ("Keine Live-Quotes (bid/ask = 0, Börse vermutlich geschlossen): Preise = letzter Handel, Spread nicht prüfbar. " if not all(lg["qt"] for lg in legs) else "")
-            + "Open Interest/Spread je Leg: " + ", ".join(f"{lg['K']:.0f}{'C' if lg['cp'] == 1 else 'P'}: OI {lg['oi']:,.0f}, {sp_txt(lg)}" for lg in legs) + (f" · {wall}" if wall else ""))]
+            + "Open Interest/Spread je Leg: " + ", ".join(f"{lg['K']:.0f}{'C' if lg['cp'] == 1 else 'P'}: OI {lg['oi']:,.0f}, {sp_txt(lg)}" for lg in legs) + (f" · {wall}" if wall else "") + (f" · Put/Call OI {a['pc'][0]:.2f}" if a.get("pc") else ""))]
     tick = [f"{'SELL' if lg['q'] < 0 else 'BUY'} {n or 1}x {t} {pd.Timestamp(lg['exp']):%d%b%y}".upper() + f" {lg['K']:g} {'CALL' if lg['cp'] == 1 else 'PUT'} @ {lg['px']:.2f}" for lg in legs]
     return dict(delayed=not all(lg["qt"] for lg in legs), strat=strat, legs=legs, credit=credit, maxp=maxp, maxl=maxl, pop=pop, ev=ev, be=be, em=em, n=n, loss_eur=loss_eur, exp=e1, dte=dte(e1), chk=chk,
                 ok=gesamt <= cfg["kapital"] * cfg["gesamt_limit_pct"] / 100, gesamt=gesamt, ticket="\n".join(tick) + "\nLimit-Order, Ausführung manuell", w=round(w, 2),
@@ -482,6 +514,9 @@ def kandidaten():
             FEHLER.append(f"{a['t']}: Trade-Plan {type(e).__name__} {str(e)[:50]}")
     res.sort(key=lambda a: ({"G": 0, "Y": 1, "R": 2}[a["amp"]], -(a["k"]["pct"] if a["k"] else 0)))
     S["cand"] = res
+    sp_ = next((a for a in res if a["t"] == "SPY" and a.get("pc")), None)
+    if sp_:
+        S.setdefault("mk", []).append(("Put/Call-Ratio SPY-Optionen (OI / Volumen)", f"{sp_['pc'][0]:.2f} / " + ("n/a" if sp_["pc"][1] is None else f"{sp_['pc'][1]:.2f}"), pc_txt(sp_)))
     for a in res:
         if a["earn"] is not None and 0 <= a["earn"] <= 5:
             S.setdefault("alerts", []).append(f"Earnings in ≤ 5 Tagen: {a['t']} ({a['earn']} T)")
@@ -611,14 +646,14 @@ def render():
         k = a["k"]
         rows.append(f'<tr class="cand" data-t="{esc(a["t"])}" data-reg="{esc(a["reg"])}" data-earn="{1 if a["earn"] is not None and 0 <= a["earn"] <= cfg["dte_ziel"] else 0}" data-vrp="{1 if k and k["vrp"] > 0 else 0}" onclick="sel(\'{esc(a["t"])}\')" style="cursor:pointer">'
                     + "".join(f"<td>{c}</td>" for c in [f"<b>{esc(a['t'])}</b>", f"{a['spot']:,.2f}", esc(a["trend"]), "–" if not k else f"{k['pct']:.0f}", "–" if not k else f"{k['rank']:.0f}", "–" if not k else f"{k['z']:+.1f}",
-                                                         "–" if not k else f"{k['vrp']:+.0f} %", "–" if not k else f"{k['vz']:+.1f}", "–" if a["earn"] is None else f"in {a['earn']} T", esc(a["reg"]), dot(a["amp"])]) + "</tr>")
-    det = "".join(f'<div class="det" id="det-{esc(a["t"])}" hidden><div class="box"><b>{esc(a["t"])}</b> · IV {n0((a["ivc"] or 0) * 100, 1)} % (Kette, 30 Tage) · RV20 {a["rv20"] * 100:.1f} % · RV60 {a["rv60"] * 100:.1f} % · Quelle IV-Historie: {esc(a["quelle"])}'
+                                                         "–" if not k else f"{k['vrp']:+.0f} %", "–" if not k else f"{k['vz']:+.1f}", "–" if a["earn"] is None else f"in {a['earn']} T", "–" if not a.get("pc") else f"{a['pc'][0]:.2f}", esc(a["reg"]), dot(a["amp"])]) + "</tr>")
+    det = "".join(f'<div class="det" id="det-{esc(a["t"])}" hidden><div class="box"><b>{esc(a["t"])}</b> · IV {n0((a["ivc"] or 0) * 100, 1)} % (Kette, 30 Tage) · RV20 {a["rv20"] * 100:.1f} % · RV60 {a["rv60"] * 100:.1f} % · Quelle IV-Historie: {esc(a["quelle"])} · {esc(pc_txt(a))}'
                   f'{"" if a["zuverl"] else " · <b>vorläufig: weniger als " + str(cfg["min_hist"]) + " Tage Historie</b>"}<div class="i" style="margin-top:4px">Regel: {esc(a["regel"])}</div></div>'
                   f'<div class="box"><canvas id="iv-{esc(a["t"])}" height="90"></canvas></div><div class="box"><canvas id="vr-{esc(a["t"])}" height="90"></canvas></div>'
                   f'<div class="box"><canvas id="rd-{esc(a["t"])}" height="110"></canvas><small>Kennzahlenprofil (5 Achsen, 0–100): reine Darstellung, kein belegtes Signal. Entscheidend bleibt die Regel oben.</small></div></div>' for a in cand)
     t1 = ("<h2>Vola-Regime S&amp;P 500 (VIX-Familie)</h2><div class=\"box\">" + "".join(f'<div class="r"><div class="n">{esc(a)}</div><div class="v">{esc(b)}</div><div class="i">{esc(c)}</div></div>' for a, b, c in S.get("mk", []))
           + '</div><div class="box"><canvas id="vix1" height="90"></canvas></div><h2>Watchlist</h2>' + f_
-          + tbl(["Ticker", "Kurs", "Trend", "IV Pctl", "IV Rank", "IV-Z", "VRP", "VRP-Z", "Earnings", "Regime", ""], rows)
+          + tbl(["Ticker", "Kurs", "Trend", "IV Pctl", "IV Rank", "IV-Z", "VRP", "VRP-Z", "Earnings", "P/C (OI)", "Regime", ""], rows)
           + '<div class="box"><small>Ampel grün: IV-Percentile &gt; 70 und VRP &gt; 0 (verkaufen) bzw. &lt; 40 (kaufen). Rot: Earnings in der Laufzeit oder VRP-Z &lt; −1,0. Bei Widerspruch Rank/Percentile entscheidet der IV-Z. '
             'Klick auf eine Zeile zeigt Detail und Trade-Plan.</small></div>' + det)
     # --- 2 Kandidaten & Pre-Trade ---
@@ -760,7 +795,7 @@ def main():
     p.write_text(render(), encoding="utf-8")
     pd.DataFrame([dict(Ticker=a["t"], Kurs=round(a["spot"], 2), Trend=a["trend"], IV_Pctl=None if not a["k"] else round(a["k"]["pct"]), IV_Rank=None if not a["k"] else round(a["k"]["rank"]),
                        IV_Z=None if not a["k"] else round(a["k"]["z"], 2), VRP=None if not a["k"] else round(a["k"]["vrp"]), VRP_Z=None if not a["k"] else round(a["k"]["vz"], 2),
-                       Earnings_Tage=a["earn"], Regime=a["reg"], Ampel=a["amp"], Strategie=(a.get("plan") or {}).get("strat")) for a in S.get("cand", [])]).to_csv(p.with_suffix(".csv"), index=False, sep=";", encoding="utf-8-sig")
+                       Earnings_Tage=a["earn"], PC_OI=None if not a.get("pc") else round(a["pc"][0], 2), Regime=a["reg"], Ampel=a["amp"], Strategie=(a.get("plan") or {}).get("strat")) for a in S.get("cand", [])]).to_csv(p.with_suffix(".csv"), index=False, sep=";", encoding="utf-8-sig")
     idx = S.get("idx", {})
     amp = idx.get("amp")
     p.with_name("optionen_state.json").write_text(json.dumps({"erstellt": f"{inv.JETZT:%Y-%m-%d %H:%M}", "code": amp, "titel": f"Vola-Regime {idx.get('reg', '?')}", "text": f"{idx.get('strat', '')} · {idx.get('regel', '')[:120]}",

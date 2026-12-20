@@ -81,6 +81,7 @@ def laden():
         S[k] = d[f].dropna(axis=1, how="all")
     tr = np.maximum(S["H"] - S["L"], np.maximum((S["H"] - S["C"].shift()).abs(), (S["L"] - S["C"].shift()).abs()))
     S["ATR"] = tr.ewm(alpha=1 / 14, adjust=False).mean()
+    S["OBV"] = (np.sign(S["C"].diff()) * S["V"].reindex(columns=S["C"].columns)).fillna(0).cumsum()  # On-Balance-Volume
 
 
 def fng():
@@ -305,6 +306,8 @@ def screen():
     rsl = C.div(spx, axis=0)
     ext = (last - m20) / S["ATR"].iloc[-1].reindex(C.columns)  # Überdehnung: Abstand zum SMA 20 in ATR
     m121 = (C.iloc[-22] / C.iloc[-253] - 1) * 100  # 12-1-Monats-Momentum
+    obvp = S["OBV"].reindex(columns=C.columns)
+    obv_ok = ((obvp > obvp.rolling(20).mean()) & (obvp > obvp.shift(20))).iloc[-1]  # Akkumulation: OBV über 20-Tage-Schnitt und steigend
     x121 = (spx.iloc[-22] / spx.iloc[-253] - 1) * 100
     rsi = inv.rsi(C).iloc[-1]
     added = pd.to_datetime(S["tab"]["Date added"], errors="coerce").reindex(C.columns)
@@ -332,7 +335,7 @@ def screen():
         pl = plan(t, su, cfg) if su else None
         if pl:
             kand.append(dict(t=t, su=su, pl=pl, f=pool.loc[t, "f"], rr=pool.loc[t, "r"], sec=sec[t], top=st, price=c.iloc[-1], chg=(c.iloc[-1] / c.iloc[-2] - 1) * 100,
-                             vr=v.iloc[-1] / v.rolling(20).mean().iloc[-1], rsi=rsi[t], ext=ext[t], m121=m121[t], subp=subpct[t], sub=sub[t], vol=v.iloc[-120:], rsis=inv.rsi(c).iloc[-120:], rss=(c / spx.reindex(c.index)).iloc[-120:], r1=r1[t] - s1[t], r3=r3[t] - s3[t], r6=r6[t] - s6[t], name=S["tab"].loc[t, "Security"],
+                             vr=v.iloc[-1] / v.rolling(20).mean().iloc[-1], rsi=rsi[t], ext=ext[t], m121=m121[t], obv=bool(obv_ok[t]), subp=subpct[t], sub=sub[t], vol=v.iloc[-120:], rsis=inv.rsi(c).iloc[-120:], rss=(c / spx.reindex(c.index)).iloc[-120:], r1=r1[t] - s1[t], r3=r3[t] - s3[t], r6=r6[t] - s6[t], name=S["tab"].loc[t, "Security"],
                              ch=c.iloc[-120:], m20=c.rolling(20).mean().iloc[-120:], m50=c.rolling(50).mean().iloc[-120:], m200=c.rolling(200).mean().iloc[-120:]))
     with ThreadPoolExecutor(max_workers=8) as ex:
         for k, i in zip(kand, ex.map(info, [k["t"] for k in kand])):
@@ -346,7 +349,7 @@ def screen():
             continue
         sur = k["i"]["sur"]
         fund = 0.4 if sur is None else 1.0 if sur > 5 else 0.7 if sur > 0 else 0.2
-        tech = 0.6 + 0.2 * (k["vr"] >= 1.5 or k["su"]["typ"].startswith("Pullback")) + 0.2 * (45 <= k["rsi"] <= 65)
+        tech = 0.5 + 0.15 * (k["vr"] >= 1.5 or k["su"]["typ"].startswith("Pullback")) + 0.15 * (45 <= k["rsi"] <= 65) + 0.2 * k["obv"]
         risk = 1 - min(k["pl"]["a"] / k["price"] * 100 / 6, 1)
         k["score"] = 30 * k["rr"] + 12 * sc.get(k["sec"], 50) / 100 + 8 * k["subp"] + 20 * fund + 20 * tech + 10 * risk
         raw = "A" if (k["score"] >= 72 and k["top"] and k["f"] >= 0.94) else "B" if (k["score"] >= 58 and (k["top"] or k["f"] == 1)) else "Beobachtung"
@@ -606,7 +609,7 @@ def tracker():
             if i not in have:
                 Hs["signale"].append(dict(id=i, datum=heute, t=k["t"], typ=k["su"]["typ"], sektor=k["sec"], cls=k["cls"], score=round(k["score"]), markt=code,
                                           entry=round(float(k["su"]["entry"]), 2), stop=round(float(k["pl"]["stop"]), 2), z1=round(float(k["pl"]["z1"]), 2),
-                                          z2=round(float(k["pl"]["z2"]), 2), trig=round(float(k["su"]["trig"]), 2), reached=bool(k["su"]["reached"])))
+                                          z2=round(float(k["pl"]["z2"]), 2), trig=round(float(k["su"]["trig"]), 2), reached=bool(k["su"]["reached"]), obv=bool(k["obv"])))
         Hs["tage"][heute] = dict(markt=code, top=S.get("top", []), kand=[k["t"] for k in kand], a=[k["t"] for k in kand if k["cls"] == "A"], n_pos=len(S.get("pos", [])))
     lim = (pd.Timestamp(heute) - pd.Timedelta(days=400)).strftime("%Y-%m-%d")
     Hs["signale"] = [sg for sg in Hs["signale"] if sg["datum"] >= lim]
@@ -616,6 +619,7 @@ def tracker():
     S["stats"] += [(f"Setup: {x}", gstat([a for a in ab if a[0]["typ"] == x])) for x in sorted({a[0]["typ"] for a in ab})]
     S["stats"] += [(f"Klasse: {x}", gstat([a for a in ab if a[0]["cls"] == x])) for x in ("A", "B", "Beobachtung")]
     S["stats"] += [(f"Marktstatus bei Signal: {x}", gstat([a for a in ab if a[0]["markt"] == x])) for x in sorted({a[0]["markt"] for a in ab if a[0]["markt"]})]
+    S["stats"] += [("OBV bestätigt: ja", gstat([a for a in ab if a[0].get("obv") is True])), ("OBV bestätigt: nein", gstat([a for a in ab if a[0].get("obv") is False]))]
     S["sig_n"] = (len(Hs["signale"]), len(ab))
 
 
@@ -638,6 +642,8 @@ def backtest():
     typen = (("Breakout", brk, L.rolling(10).min() - 0.1 * A), ("Pullback", pul, L.rolling(5).min() - 0.1 * A))
     res = Hh.rolling(120).max().shift(1).to_numpy()
     mkt = (sp > sp.rolling(200).mean()).to_numpy()
+    obvp = S["OBV"].reindex(columns=C.columns)
+    obvv = ((obvp > obvp.rolling(20).mean()) & (obvp > obvp.shift(20))).to_numpy()
     Cv, Hv, Lv, Ov, Av = (x.to_numpy() for x in (C, Hh, L, O, A))
     n0, N = 253, len(C)
 
@@ -667,8 +673,8 @@ def backtest():
                         ex = max(z2, Ov[i + k, j])
                         break
                 last[j] = i
-                out.append((i, typ, bool(mkt[i]), (ex - e) / dist - 0.002 * e / dist))
-        return pd.DataFrame(out, columns=["i", "typ", "mkt", "r"]).dropna().astype({"mkt": bool})
+                out.append((i, typ, bool(mkt[i]), bool(obvv[i, j]), (ex - e) / dist - 0.002 * e / dist))
+        return pd.DataFrame(out, columns=["i", "typ", "mkt", "obv", "r"]).dropna().astype({"mkt": bool, "obv": bool})
 
     def st(d):
         if len(d) == 0:
@@ -682,6 +688,7 @@ def backtest():
     cut = n0 + 0.7 * (N - 15 - n0)
     S["bt"] = [("Alle Signale (ohne Marktfilter)", st(d)), ("Mit Marktfilter (S&P über SMA 200)", st(dm)),
                ("  davon Breakout", st(dm[dm["typ"] == "Breakout"])), ("  davon Pullback", st(dm[dm["typ"] == "Pullback"])),
+               ("  mit OBV-Bestätigung", st(dm[dm["obv"]])), ("  ohne OBV-Bestätigung", st(dm[~dm["obv"]])),
                ("In-Sample (erste 70 % der Zeit, mit Marktfilter)", st(dm[dm["i"] < cut])), ("Out-of-Sample (letzte 30 %, mit Marktfilter)", st(dm[dm["i"] >= cut]))]
     for m in (1.25, 2.0):
         x = sim(m)
@@ -726,7 +733,7 @@ def render():
         xd = f"{e['exdiv']:%d.%m.%Y}" if e["exdiv"] is not None else "n/a"
         news = "".join(f'<li><a href="{esc(u)}" target="_blank" rel="noopener">{esc(t)}</a></li>' for t, u in e["news"]) or "<li>keine Schlagzeile verfügbar</li>"
         cards += (f'<div class="box sc"><b>{esc(k["t"])}</b> {esc(k["name"])} · {esc(k["sec"])} <span class="cls c{k["cls"][0]}">{esc(k["cls"])}</span> Score {k["score"]:.0f}'
-                  f'<div class="i">Kurs {k["price"]:.2f} ({k["chg"]:+.1f} %) · Volumen {k["vr"]:.1f}× Ø · RSI {k["rsi"]:.0f} · Abstand SMA 20 {k["ext"]:.1f} ATR · 12−1M {k["m121"]:+.0f} % · Untergruppe {esc(k["sub"])} ({k["subp"] * 100:.0f}. Perz.) · RS vs. Sektor 1/3/6 M: {k["r1"]:+.0f}/{k["r3"]:+.0f}/{k["r6"]:+.0f} PP</div>'
+                  f'<div class="i">Kurs {k["price"]:.2f} ({k["chg"]:+.1f} %) · Volumen {k["vr"]:.1f}× Ø · RSI {k["rsi"]:.0f} · OBV {"bestätigt" if k["obv"] else "nicht bestätigt"} · Abstand SMA 20 {k["ext"]:.1f} ATR · 12−1M {k["m121"]:+.0f} % · Untergruppe {esc(k["sub"])} ({k["subp"] * 100:.0f}. Perz.) · RS vs. Sektor 1/3/6 M: {k["r1"]:+.0f}/{k["r3"]:+.0f}/{k["r6"]:+.0f} PP</div>'
                   f'<p style="margin:6px 0;font-size:.88rem"><b>{esc(su["typ"])}</b> ({esc(k["state"])}): {esc(su["text"])}</p>'
                   f'<div class="kv"><span>Einstieg</span><b>{su["entry"]:.2f}</b><span>Zone</span><b>{su["entry"]:.2f}–{su["entry"] + 0.5 * pl["a"]:.2f}</b>'
                   f'<span>Stop</span><b>{pl["stop"]:.2f} (−{pl["sp"]:.1f} % · {pl["sa"]:.1f} ATR)</b><span>Ziel 1 / 2</span><b>{pl["z1"]:.2f} / {pl["z2"]:.2f}</b>'
