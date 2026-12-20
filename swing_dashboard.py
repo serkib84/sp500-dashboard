@@ -465,7 +465,7 @@ def kalender():
                     if heute <= z.normalize() <= bis:
                         ev.append((z.tz_localize(None), f"{z:%H:%M} · USD · {e['title']}"))
         except Exception as e:
-            FEHLER.append(f"Wirtschaftskalender {n}: {type(e).__name__}")
+            FEHLER.append(f"Wirtschaftskalender {n}: {type(e).__name__} {getattr(getattr(e, 'response', None), 'status_code', '')}")
     for nm, d in inv.NOTEN.items():
         if heute.tz_localize(None) <= pd.Timestamp(d) <= bis.tz_localize(None):
             ev.append((pd.Timestamp(d), nm))
@@ -776,8 +776,8 @@ def render():
              + esc('{"kapital": 100000, "risiko_pct": 0.75,\n "positionen": [{"ticker": "NVDA", "entry": 180.5, "stop": 172.0, "ziel1": 193.0, "ziel2": 206.0, "stueck": 80, "datum": "2026-12-01"}],\n "journal": [{"ticker": "AAPL", "entry": 200, "stop": 194, "exit": 212, "regelverstoss": false}]}')
              + "</pre></div>")
     b.append("<h2>Fehlende oder verzögerte Daten</h2><div class=\"box\"><ul>" + ("".join(f"<li>{esc(f)}</li>" for f in FEHLER) or "<li>keine</li>") + "</ul></div>")
-    b.append('<h2>Nicht enthalten</h2><div class="box"><small>Backtest und Out-of-Sample-Test (Kap. 15, benötigt Point-in-Time-Indexdaten und Kostenmodell); EPS-Revisionen, Konsens-EPS, Guidance und automatischer Katalysator (keine freie Datenquelle; Schlagzeilen und Gewinnüberraschung nur als Hinweis); '
-             'Bid-Ask-Spread; Marktkapitalisierungs-Filter (alle S&P-500-Mitglieder erfüllen ≥ 5 Mrd. USD); Indexgewichte; Kontodrawdown und Trade-Journal mit Screenshots; Makrofaktor-Abhängigkeit; Erkennung von Statuswechseln; Push-Alarme für Trigger, Stop und Ziel laufen über den separaten Swing-Monitor (ntfy, ca. alle 15 Minuten, nicht in Echtzeit); '
+    b.append('<h2>Nicht enthalten</h2><div class="box"><small>Vollständiger Backtest auf Portfolioebene (benötigt Point-in-Time-Indexdaten; stattdessen Backtest-Light und Signal-Tracker); EPS-Revisionen, Konsens-EPS, Guidance und automatischer Katalysator (keine freie Datenquelle; Schlagzeilen und Gewinnüberraschung nur als Hinweis); '
+             'Bid-Ask-Spread; Marktkapitalisierungs-Filter (alle S&P-500-Mitglieder erfüllen ≥ 5 Mrd. USD); Indexgewichte; Kontodrawdown und Trade-Journal mit Screenshots; Makrofaktor-Abhängigkeit; Push-Alarme: Trigger, Stop und Ziel über den Swing-Monitor (ntfy, ca. alle 15 Minuten, nicht in Echtzeit), Statuswechsel und neue A-Kandidaten einmal täglich nach Börsenschluss; '
              'Zeitreihendatenbank. Stop: „konservativer Wert“ wurde als der weiter entfernte Stop (Struktur oder 1,5 ATR) umgesetzt. PDF: Teilen → Drucken.</small></div>')
     css = re.search(r"<style>.*?</style>", inv.TPL, re.S).group(0).replace("</style>", EXTRA + "</style>")
     upd = re.search(r"<script>\(function\(\)\{var b=.*?\}\)\(\);</script>", inv.TPL, re.S).group(0)
