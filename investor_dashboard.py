@@ -48,6 +48,17 @@ def hist(t, per="max"):
 
 
 def fred(c):
+    key = os.environ.get("FRED_API_KEY")
+    if key:  # optional: offizielle FRED-API, meist zuverlässiger als der CSV-Abruf von GitHub aus
+        try:
+            r = requests.get("https://api.stlouisfed.org/fred/series/observations", headers=UA, timeout=(5, 20),
+                             params=dict(series_id=c, api_key=key, file_type="json"))
+            r.raise_for_status()
+            s = pd.Series({pd.Timestamp(x["date"]): pd.to_numeric(x["value"], errors="coerce") for x in r.json()["observations"]}).dropna()
+            if len(s):
+                return s
+        except Exception:
+            pass
     for i in range(2):
         try:
             r = requests.get(f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={c}",
@@ -64,7 +75,7 @@ def fred(c):
 
 FR = {}
 CODES = ["DGS2", "DGS10", "DGS30", "T10Y2Y", "DFII10", "DBAA", "DFF", "DFEDTARU", "DFEDTARL",
-         "BAMLH0A0HYM2", "BAMLC0A0CM"]
+         "BAMLH0A0HYM2", "BAMLC0A0CM", "PCEPILFE", "TRUCPIUS"]
 TRS = {"DGS2": "2 Yr", "DGS10": "10 Yr", "DGS30": "30 Yr"}
 
 
@@ -379,6 +390,63 @@ def risiko():
     kz("Risiko", "Put/Call-Ratio, Beta zu Dollar/Öl/Zinsen", "n/a", None, "keine freie, verlässliche Quelle", "–", "–")
 
 
+def hicp_de():
+    """Kern-HVPI Deutschland (ohne Energie, Nahrungsmittel, Alkohol, Tabak), Jahresrate in %."""
+    try:
+        r = requests.get("https://data-api.ecb.europa.eu/service/data/ICP/M.DE.N.XEF000.4.ANR", headers=UA, timeout=(5, 20),
+                         params={"format": "csvdata", "startPeriod": "2024-01"})
+        r.raise_for_status()
+        d = pd.read_csv(io.StringIO(r.text))
+        return pd.Series(pd.to_numeric(d["OBS_VALUE"], errors="coerce").values, index=pd.to_datetime(d["TIME_PERIOD"])).dropna().sort_index(), "EZB Data Portal (ICP.M.DE.N.XEF000.4.ANR)"
+    except Exception as e:
+        FEHLER.append(f"Kern-HVPI EZB: {type(e).__name__} – Ersatz FRED")
+    s = fred("00XEFDDEM086NEST")
+    return ((s / s.shift(12) - 1) * 100).dropna(), "FRED 00XEFDDEM086NEST (Index, Jahresrate berechnet)"
+
+
+@schritt
+def inflation():
+    cut = pd.Timestamp.now().normalize() - pd.DateOffset(years=2)
+    pce_i, tru, (hic, hq) = fr("PCEPILFE"), fr("TRUCPIUS"), hicp_de()
+    pce = ((pce_i / pce_i.shift(12) - 1) * 100).dropna() if pce_i is not None else None
+    ser_ = {"pce": pce, "tru": tru, "hicp": hic}
+    ser_ = {k: v for k, v in ser_.items() if v is not None and len(v)}
+    if not ser_:
+        raise RuntimeError("keine Inflationsdaten")
+    amp = lambda x: "G" if x < 2.5 else "R" if x > 3.5 else "Y"
+    ziel = "Ziel 2 % (Grün unter 2,5 %, Rot über 3,5 %)"
+    ampeln, werte = [], {}
+    if "pce" in ser_:
+        v = float(pce.iloc[-1])
+        werte["pce"] = v
+        ampeln.append(amp(v))
+        kz("Inflation", "Core PCE USA (Jahresrate)", f"{v:.2f} %", amp(v), f"Berichtsmonat {pce.index[-1]:%m/%Y} · 3 Monate zuvor {pce.iloc[-4]:.2f} % · Fed-{ziel}", "FRED PCEPILFE (BEA), Jahresrate berechnet", "12 Monate")
+    if "tru" in ser_:
+        v = float(tru.iloc[-1])
+        vor = tru[tru.index <= tru.index[-1] - pd.Timedelta(days=30)]
+        werte["tru"] = v
+        ampeln.append(amp(v))
+        kz("Inflation", "Truflation USA (Jahresrate, täglich)", f"{v:.2f} %", amp(v), f"Stand {tru.index[-1]:%d.%m.%Y}" + (f" · vor 30 Tagen {vor.iloc[-1]:.2f} %" if len(vor) else "") + " · Echtzeit-Preisindex eines privaten Anbieters, nicht amtlich",
+           "FRED TRUCPIUS (Truflation)", "täglich")
+    if "hicp" in ser_:
+        v = float(hic.iloc[-1])
+        ampeln.append(amp(v))
+        kz("Inflation", "Kern-HVPI Deutschland (Jahresrate)", f"{v:.2f} %", amp(v), f"Berichtsmonat {hic.index[-1]:%m/%Y} · 3 Monate zuvor {hic.iloc[-4]:.2f} % · EZB-{ziel}", hq, "12 Monate")
+    if "pce" in werte and "tru" in werte:
+        kz("Inflation", "Truflation minus Core PCE", f"{werte['tru'] - werte['pce']:+.2f} PP", None, "Truflation unter Core PCE deutet auf nachlassenden, darüber auf anziehenden Preisdruck hin (Aussagekraft nicht belegt)", "berechnet", "aktuell")
+    ff = fr("DFF")
+    if ff is not None and "pce" in werte:
+        kz("Inflation", "Realer US-Leitzins (Fed Funds − Core PCE)", f"{float(ff.iloc[-1]) - werte['pce']:+.2f} PP", None, f"Leitzins {float(ff.iloc[-1]):.2f} %; positiv = restriktive Geldpolitik", "FRED/NY Fed + berechnet", "aktuell")
+    AREA["Inflation"] = "R" if "R" in ampeln else "G" if ampeln and all(a == "G" for a in ampeln) else "Y"
+    for k in ("pce", "hicp"):  # Monatswerte in die Mitte des Berichtsmonats legen
+        if k in ser_:
+            ser_[k] = ser_[k].copy()
+            ser_[k].index = ser_[k].index + pd.Timedelta(days=14)
+    ser_ = {k: v[v.index >= cut] for k, v in ser_.items()}
+    idx = sorted(set().union(*[set(v.index) for v in ser_.values()]))
+    CH["infl"] = dict(d=[f"{x:%Y-%m-%d}" for x in idx], **{k: ser(v.reindex(idx)) for k, v in ser_.items()})
+
+
 @schritt
 def momentum():
     s = S["spx"]
@@ -634,8 +702,8 @@ def render(code, tit, txt):
     dot = lambda a: f'<span class="dot" style="background:{FARBE[a]}"></span>'
     secs = ""
     for k, title, ids in (("Trend", "1 · Marktregime & Trend", ["c_spx"]), ("Breite", "2 · Marktbreite", ["c_breite", "c_ad", "c_sek"]),
-                          ("Bewertung", "3 · Bewertung", ["c_cape"]), ("Fundament & Zinsen", "4 · Fundament & Zinsen", []),
-                          ("Risiko", "5 · Risiko & Einstieg", []), ("Momentum", "6 · Momentum", []), ("Sektoren & Stil", "7 · Sektoren & Stilrotation", ["c_ew"])):
+                          ("Bewertung", "3 · Bewertung", ["c_cape"]), ("Fundament & Zinsen", "4 · Fundament & Zinsen", []), ("Inflation", "5 · Inflation", ["c_infl"]),
+                          ("Risiko", "6 · Risiko & Einstieg", []), ("Momentum", "7 · Momentum", []), ("Sektoren & Stil", "8 · Sektoren & Stilrotation", ["c_ew"])):
         rows = "".join(
             f'<div class="r"><div class="n">{H.escape(m["name"])}<small>{H.escape(m["quelle"])} · {H.escape(m["zeit"])} · Stand {m["stand"]}</small></div>'
             f'<div class="v">{dot(m["amp"]) if m["amp"] else ""}{H.escape(str(m["wert"]))}</div><div class="i">{H.escape(m["info"])}</div></div>'
@@ -644,7 +712,7 @@ def render(code, tit, txt):
         heat = heatmap() if k == "Sektoren & Stil" else ""
         cv = "".join(f'<div class="box"><canvas id="{i}" height="{170 if i == "c_sek" else 110}"></canvas></div>' for i in ids)
         secs += f'<h2>{dot(AREA.get(k))}{title}</h2><div class="box">{rows or "<i>keine Daten</i>"}</div>{rng}{cv}{heat}'
-    for k, titel in (("wr", "8 · Die Woche im Überblick"), ("wa", "9 · Die Woche im Ausblick")):
+    for k, titel in (("wr", "9 · Die Woche im Überblick"), ("wa", "10 · Die Woche im Ausblick")):
         if k in S:
             secs += f'<h2>{titel}</h2><div class="box">{S[k]}</div>'
     al = "".join(f"<li>{H.escape(a)}</li>" for a in ALERTS) or "<li>keine aktiven Hinweise</li>"
@@ -743,6 +811,7 @@ if(D.ad)cs('c_ad','line',{labels:D.ad.d,datasets:[L('S&P 500 (rebased)',D.ad.spx
 if(D.sek)cs('c_sek','bar',{labels:D.sek.n,datasets:[{label:'% über SMA 200',data:D.sek.v,backgroundColor:(dk?'#b794ff':'#6001d2')}]},{indexAxis:'y',scales:{x:{min:0,max:100}},plugins:{title:{display:true,text:'Sektor-Breite (% über SMA 200)'}}});
 if(D.cape){const c=D.cape,n=c.d.length,f=v=>Array(n).fill(v);cs('c_cape','line',{labels:c.d,datasets:[L('Shiller-CAPE',c.v,(dk?'#e6e9ec':'#222')),L('Ø 20J',f(c.m),(dk?'#b794ff':'#6001d2'),{borderDash:[5,4]}),L('Q25',f(c.q1),'#2e9e5b',{borderDash:[2,3]}),L('Q75',f(c.q3),'#d33a3a',{borderDash:[2,3]})]},{plugins:{title:{display:true,text:'CAPE mit 20J-Mittel und Perzentilbändern (30 Jahre)'}}})}
 if(D.ew)cs('c_ew','line',{labels:D.ew.d,datasets:[L('Equal Weight (RSP)',D.ew.ew,'#2e9e5b'),L('Cap Weight (SPY)',D.ew.cw,(dk?'#e6e9ec':'#222'))]},{plugins:{title:{display:true,text:'Gleichgewichtet vs. marktkapitalisierungsgewichtet (rebased)'}}});
+if(D.infl){const n=D.infl.d.length;cs('c_infl','line',{labels:D.infl.d,datasets:[L('Core PCE USA (% J/J)',D.infl.pce,(dk?'#b794ff':'#6001d2'),2,{spanGaps:true,pointRadius:3}),L('Truflation USA (% J/J, täglich)',D.infl.tru,'#ff9500',1.4),L('Kern-HVPI Deutschland (% J/J)',D.infl.hicp,(dk?'#3ddc84':'#0d8a4c'),2,{spanGaps:true,pointRadius:3}),L('Ziel 2 %',Array(n).fill(2),'#9aa0a6',1,{borderDash:[4,3]})]},{plugins:{title:{display:true,text:'Inflation: Core PCE, Truflation und Kern-HVPI (2 Jahre, Monatswerte in Monatsmitte)'}},scales:{x:{ticks:{maxTicksLimit:8}}}})}
 </script></body></html>"""
 
 
@@ -750,7 +819,7 @@ def main():
     out = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--out=")), "investor.html")
     def arbeit():
         vorladen()
-        for f in (trend, bewertung, zinsen, risiko, momentum, sektoren, rueckblick, ausblick, breite):  # Breite zuletzt (langsamster Teil)
+        for f in (trend, bewertung, zinsen, inflation, risiko, momentum, sektoren, rueckblick, ausblick, breite):  # Breite zuletzt (langsamster Teil)
             f()
 
     th = threading.Thread(target=arbeit, daemon=True)
