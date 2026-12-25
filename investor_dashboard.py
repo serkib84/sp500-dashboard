@@ -2,7 +2,7 @@
 """S&P-500-Investor-Dashboard nach PDF-Spezifikation.
 pip install yfinance pandas numpy requests lxml
 python investor_dashboard.py [--out=public/investor.html]   (CSV landet daneben)"""
-import io, json, os, sys, threading, time
+import io, json, os, re, sys, threading, time
 import html as H
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
@@ -553,10 +553,58 @@ def schlagzeilen(n=8):
     return out
 
 
-def block(text, quelle, extra="", links=()):
+FEEDS_DE = {"Tagesschau": "https://www.tagesschau.de/wirtschaft/index~rss2.xml",
+            "Handelsblatt": "https://www.handelsblatt.com/contentexport/feed/finanzen",
+            "t-online": "https://www.t-online.de/finanzen/feed.rss",
+            "n-tv": "https://www.n-tv.de/wirtschaft/rss",
+            "finanzen.net": "https://www.finanzen.net/rss/news",
+            "FAZ": "https://www.faz.net/rss/aktuell/finanzen/"}
+US_RE = re.compile(r"\b(Wall Street|Dow Jones|Dow|Nasdaq|S&P(?: ?500)?|US-Börsen?|US-Aktien|US-Märkte|US-Markt|New Yorker Börse|Börse in New York|Federal Reserve|Fed|US-Notenbank|US-Zentralbank|Powell|"
+                   r"US-Zinsen?|US-Inflation|US-Arbeitsmarkt|US-Konjunktur|US-Zölle|Zölle|Trump|Nvidia|Apple|Microsoft|Amazon|Tesla|Alphabet|Google|Meta|Broadcom|Oracle)\b")
+
+
+def news_de(n=8, tage=3):
+    """Deutschsprachige Schlagzeilen zur US-Börse: mehrere RSS-Feeds, gefiltert nach US-Schlagwörtern (US_RE), neueste zuerst."""
+    import xml.etree.ElementTree as ET
+    from email.utils import parsedate_to_datetime
+
+    def holen(kv):
+        q, u = kv
+        out = []
+        try:
+            r = requests.get(u, headers=UA, timeout=(5, 12))
+            r.raise_for_status()
+            for it in ET.fromstring(r.content).iter("item"):
+                t = (it.findtext("title") or "").strip()
+                l = (it.findtext("link") or "").strip()
+                d = re.sub(r"<[^>]+>", " ", it.findtext("description") or "")
+                try:
+                    z = pd.Timestamp(parsedate_to_datetime(it.findtext("pubDate"))).tz_convert("UTC")
+                except Exception:
+                    z = pd.Timestamp.now(tz="UTC")
+                if t and l and US_RE.search(t + " " + d):
+                    out.append((z, t, l, q))
+        except Exception as e:
+            FEHLER.append(f"RSS {q}: {type(e).__name__}")
+        return out
+
+    with ThreadPoolExecutor(max_workers=len(FEEDS_DE)) as ex:
+        items = [x for lst in ex.map(holen, FEEDS_DE.items()) for x in lst]
+    grenze = pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=tage)
+    seen, res = set(), []
+    for z, t, l, q in sorted(items, key=lambda x: x[0], reverse=True):
+        if z >= grenze and t.lower() not in seen:
+            seen.add(t.lower())
+            res.append((t, l, q))
+        if len(res) == n:
+            break
+    return res
+
+
+def block(text, quelle, extra="", links=(), lang="englisch"):
     h = f'<p style="margin:4px 0;font-size:.92rem;line-height:1.5">{H.escape(text)}</p>{extra}'
     if links:
-        h += "<small>Schlagzeilen (englisch, als Kontext):</small><ul>" + "".join(
+        h += f"<small>Schlagzeilen ({lang}, als Kontext):</small><ul>" + "".join(
             f'<li><a href="{H.escape(l, quote=True)}" target="_blank" rel="noopener">{H.escape(t)}</a> ({H.escape(q)})</li>'
             for t, l, q in links) + "</ul>"
     return h + f"<small>{H.escape(quelle)}</small>"
@@ -591,7 +639,9 @@ def rueckblick():
             f"{de(last['^VIX'])} ({pc(w['^VIX'])}), der US-Dollar-Index {pc(w['DX-Y.NYB'])}. "
             f"Bei den Rohstoffen notierte Gold {pc(w['GC=F'])} bei {de(last['GC=F'], 0)} US-Dollar, Silber {pc(w['SI=F'])} bei "
             f"{de(last['SI=F'], 2)}, Kupfer {pc(w['HG=F'])} und WTI-Öl {pc(w['CL=F'])} bei {de(last['CL=F'], 1)} US-Dollar.")
-    sl = schlagzeilen()
+    sl = news_de(8)
+    lang = "deutsch" if sl else "englisch"
+    sl = sl or schlagzeilen()
     q = f"Veränderungen ggü. Vorwochenschluss; Yahoo Finance, Schluss {d:%d.%m.%Y}"
     ai = ki("Schreibe auf Deutsch einen Börsenwochenrückblick (ein Absatz, ca. 220 Wörter, sachlicher Zeitungsstil) für einen "
             "langfristigen S&P-500-Investor. Nenne Auslöser der Bewegungen nur, wenn du sie per Websuche belegen kannst; erfinde "
@@ -600,7 +650,7 @@ def rueckblick():
         text, q = ai, q + " · Text: Claude mit Websuche, Fakten bitte prüfen"
     else:
         q += " · Text automatisch aus Marktdaten erzeugt (ohne Nachrichtenanalyse)"
-    S["wr"] = block(text, q, links=sl)
+    S["wr"] = block(text, q, links=sl, lang=lang)
 
 
 @schritt

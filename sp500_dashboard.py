@@ -388,6 +388,14 @@ def earnings():
     return [(f"{WT[d.weekday()]} {d:%d.%m.} {k}", None) for d, k in funde]
 
 
+@treiber_abschnitt("Schlagzeilen zur US-Börse (deutsch, Link öffnet Artikel)")
+def news_de():
+    items = inv.news_de(8)
+    if not items:
+        raise RuntimeError("keine deutschen Feeds erreichbar")
+    return [(f"{t} ({q})", l) for t, l, q in items]
+
+
 @treiber_abschnitt("Schlagzeilen (englisch, Link öffnet Artikel)")
 def news():
     import xml.etree.ElementTree as ET
@@ -747,6 +755,7 @@ if __name__ == "__main__":
     makro()
     termine()
     earnings()
+    news_de()
     news()
     ausgabe()
     if "--grafik" in sys.argv:
