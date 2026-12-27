@@ -48,6 +48,21 @@ def hist(t, per="max"):
 
 
 def fred(c):
+    try:
+        return _fred_csv(c)
+    except Exception as e0:
+        try:  # zweiter Abrufweg: Textdatei der FRED-Datenseite
+            r = requests.get(f"https://fred.stlouisfed.org/data/{c}.txt", headers=UA, timeout=(5, 15))
+            r.raise_for_status()
+            rows = re.findall(r"^(\d{4}-\d{2}-\d{2})\s+(-?\d+\.?\d*)\s*$", r.text, re.M)
+            if rows:
+                return pd.Series({pd.Timestamp(a): float(b) for a, b in rows}).sort_index()
+        except Exception:
+            pass
+        raise e0
+
+
+def _fred_csv(c):
     key = os.environ.get("FRED_API_KEY")
     if key:  # optional: offizielle FRED-API, meist zuverlässiger als der CSV-Abruf von GitHub aus
         try:
@@ -390,6 +405,16 @@ def risiko():
     kz("Risiko", "Put/Call-Ratio, Beta zu Dollar/Öl/Zinsen", "n/a", None, "keine freie, verlässliche Quelle", "–", "–")
 
 
+def pce_dbnomics():
+    r = requests.get("https://api.db.nomics.world/v22/series/BEA/NIPA-T20804/DPCCRG-M", params={"observations": "1", "format": "json"}, headers=UA, timeout=(5, 20))
+    r.raise_for_status()
+    d = r.json()["series"]["docs"][0]
+    s = pd.Series(pd.to_numeric(d["value"], errors="coerce"), index=pd.to_datetime(d["period"])).dropna().sort_index()
+    if s.index[-1] < pd.Timestamp.now() - pd.Timedelta(days=150):
+        raise ValueError(f"DBnomics-Daten veraltet (letzter Wert {s.index[-1]:%m/%Y})")
+    return s
+
+
 def hicp_de():
     """Kern-HVPI Deutschland (ohne Energie, Nahrungsmittel, Alkohol, Tabak), Jahresrate in %."""
     try:
@@ -408,6 +433,12 @@ def hicp_de():
 def inflation():
     cut = pd.Timestamp.now().normalize() - pd.DateOffset(years=2)
     pce_i, tru, (hic, hq) = fr("PCEPILFE"), fr("TRUCPIUS"), hicp_de()
+    if pce_i is None:
+        try:
+            pce_i = pce_dbnomics()
+            FEHLER.append("Core PCE: FRED nicht erreichbar – Ersatz DBnomics (BEA)")
+        except Exception as e:
+            FEHLER.append(f"Core PCE Ersatz DBnomics: {type(e).__name__} {str(e)[:60]}")
     pce = ((pce_i / pce_i.shift(12) - 1) * 100).dropna() if pce_i is not None else None
     ser_ = {"pce": pce, "tru": tru, "hicp": hic}
     ser_ = {k: v for k, v in ser_.items() if v is not None and len(v)}
@@ -557,7 +588,7 @@ FEEDS_DE = {"Tagesschau": "https://www.tagesschau.de/wirtschaft/index~rss2.xml",
             "Handelsblatt": "https://www.handelsblatt.com/contentexport/feed/finanzen",
             "t-online": "https://www.t-online.de/finanzen/feed.rss",
             "n-tv": "https://www.n-tv.de/wirtschaft/rss",
-            "finanzen.net": "https://www.finanzen.net/rss/news",
+            "Spiegel": "https://www.spiegel.de/wirtschaft/index.rss",
             "FAZ": "https://www.faz.net/rss/aktuell/finanzen/"}
 US_RE = re.compile(r"\b(Wall Street|Dow Jones|Dow|Nasdaq|S&P(?: ?500)?|US-Börsen?|US-Aktien|US-Märkte|US-Markt|New Yorker Börse|Börse in New York|Federal Reserve|Fed|US-Notenbank|US-Zentralbank|Powell|"
                    r"US-Zinsen?|US-Inflation|US-Arbeitsmarkt|US-Konjunktur|US-Zölle|Zölle|Trump|Nvidia|Apple|Microsoft|Amazon|Tesla|Alphabet|Google|Meta|Broadcom|Oracle)\b")
@@ -585,7 +616,7 @@ def news_de(n=8, tage=3):
                 if t and l and US_RE.search(t + " " + d):
                     out.append((z, t, l, q))
         except Exception as e:
-            FEHLER.append(f"RSS {q}: {type(e).__name__}")
+            FEHLER.append(f"RSS {q}: {type(e).__name__} {getattr(getattr(e, 'response', None), 'status_code', '')}")
         return out
 
     with ThreadPoolExecutor(max_workers=len(FEEDS_DE)) as ex:
@@ -659,7 +690,7 @@ def ausblick():
     wd = heute.weekday()
     von = heute + pd.Timedelta(days=7 - wd) if wd >= 4 else heute + pd.Timedelta(days=1)
     bis = von + pd.Timedelta(days=4 - von.weekday())
-    ev, ok = [], 0
+    ev, ok, nf = [], 0, False
     for n in ("thisweek", "nextweek"):
         try:
             for _ in range(2):
@@ -671,6 +702,7 @@ def ausblick():
             ev += r.json()
             ok += 1
         except Exception as e:
+            nf = nf or n == "nextweek"
             FEHLER.append(f"Wirtschaftskalender {n}: {type(e).__name__} {getattr(getattr(e, 'response', None), 'status_code', '')}")
     tage, hoch = {}, []
     for e in ev:
@@ -720,7 +752,7 @@ def ausblick():
     if ai:
         text, q = ai, q + " · Text: Claude mit Websuche, Fakten bitte prüfen"
     if ok:
-        S["wa"] = block(text, q, extra=ln or "<small>Keine passenden Termine im Zeitraum gefunden.</small>")
+        S["wa"] = block(text, q, extra=ln or ("<small>Der Kalender der nächsten Woche ist bei der Quelle noch nicht veröffentlicht (Fehler 404), meist ab Sonntag verfügbar. In Feiertagswochen gibt es zudem wenige Termine.</small>" if nf else "<small>Keine passenden Termine im Zeitraum gefunden.</small>"))
 
 
 def gesamt():
