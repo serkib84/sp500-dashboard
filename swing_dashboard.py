@@ -456,9 +456,7 @@ def kalender():
     ev = []
     for n in ("thisweek", "nextweek"):
         try:
-            r = requests.get(f"https://nfs.faireconomy.media/ff_calendar_{n}.json", headers=UA, timeout=(5, 15))
-            r.raise_for_status()
-            for e in r.json():
+            for e in inv.ff(n):
                 if e.get("country") == "USD" and e.get("impact") == "High":
                     z = pd.Timestamp(e["date"])
                     z = (z.tz_localize("America/New_York") if z.tzinfo is None else z).tz_convert("Europe/Berlin")
@@ -816,7 +814,7 @@ def main():
     S["hist"] = hist_laden()
 
     def arbeit():
-        inv.vorladen()
+        inv.vorladen(inv.CODES_BASIS)
         try:
             S["fx"] = float(inv.hist("EURUSD=X", "1mo").iloc[-1])
         except Exception:

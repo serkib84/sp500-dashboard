@@ -89,8 +89,9 @@ def _fred_csv(c):
 
 
 FR = {}
-CODES = ["DGS2", "DGS10", "DGS30", "T10Y2Y", "DFII10", "DBAA", "DFF", "DFEDTARU", "DFEDTARL",
-         "BAMLH0A0HYM2", "BAMLC0A0CM", "PCEPILFE", "TRUCPIUS"]
+CODES_BASIS = ["DGS2", "DGS10", "DGS30", "T10Y2Y", "DFII10", "DBAA", "DFF", "DFEDTARU", "DFEDTARL",
+         "BAMLH0A0HYM2", "BAMLC0A0CM"]
+CODES = CODES_BASIS + ["PCEPILFE", "TRUCPIUS"]  # PCEPILFE/TRUCPIUS nur für die Inflations-Kachel
 TRS = {"DGS2": "2 Yr", "DGS10": "10 Yr", "DGS30": "30 Yr"}
 
 
@@ -159,9 +160,39 @@ def hole(c):
     FEHLER.append(f"FRED {c}: {err}")
 
 
-def vorladen():
-    with ThreadPoolExecutor(max_workers=len(CODES)) as ex:
-        for c, s in zip(CODES, ex.map(hole, CODES)):
+def ff(n):
+    """Wirtschaftskalender (faireconomy.media): pro Lauf nur einmal abrufen (Zwischenspeicher für alle Dashboards),
+    bei Ratenlimit (429) warten und erneut versuchen, Fehler 10 Minuten merken."""
+    import tempfile
+    tmp = Path(tempfile.gettempdir())
+    f, m = tmp / f"ff_calendar_{n}.json", tmp / f"ff_calendar_{n}.err"
+    if f.exists() and time.time() - f.stat().st_mtime < 3600:
+        try:
+            return json.loads(f.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    if m.exists() and time.time() - m.stat().st_mtime < 600:
+        raise RuntimeError(m.read_text(encoding="utf-8"))
+    r = None
+    for i in range(3):
+        r = requests.get(f"https://nfs.faireconomy.media/ff_calendar_{n}.json", headers=UA, timeout=(5, 15))
+        if r.status_code != 429:
+            break
+        time.sleep(10 * (i + 1))
+    try:
+        r.raise_for_status()
+        d = r.json()
+    except Exception:
+        m.write_text(f"HTTP {r.status_code} (zwischengespeichert)", encoding="utf-8")
+        raise
+    f.write_text(json.dumps(d), encoding="utf-8")
+    return d
+
+
+def vorladen(codes=None):
+    codes = codes or CODES
+    with ThreadPoolExecutor(max_workers=len(codes)) as ex:
+        for c, s in zip(codes, ex.map(hole, codes)):
             FR[c] = s
 
 
@@ -693,13 +724,7 @@ def ausblick():
     ev, ok, nf = [], 0, False
     for n in ("thisweek", "nextweek"):
         try:
-            for _ in range(2):
-                r = requests.get(f"https://nfs.faireconomy.media/ff_calendar_{n}.json", headers=UA, timeout=(5, 15))
-                if r.status_code != 429:
-                    break
-                time.sleep(8)
-            r.raise_for_status()
-            ev += r.json()
+            ev += ff(n)
             ok += 1
         except Exception as e:
             nf = nf or n == "nextweek"

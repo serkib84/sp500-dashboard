@@ -336,12 +336,10 @@ def makro():
 
 @treiber_abschnitt("Termine: US-Konjunkturdaten (heute/morgen)")
 def termine():
-    r = requests.get("https://nfs.faireconomy.media/ff_calendar_thisweek.json",
-                     headers=UA, timeout=20)
-    r.raise_for_status()
+    daten = inv.ff("thisweek")
     heute, jz = jetzt().normalize(), jetzt()
     liste = []
-    for e in r.json():
+    for e in daten:
         if e.get("country") != "USD" or e.get("impact") not in ("High", "Medium"):
             continue
         z = pd.Timestamp(e["date"])
@@ -740,7 +738,7 @@ if __name__ == "__main__":
     volatilitaet()
     breite_etf()
     try:
-        inv.vorladen()  # FRED parallel laden, bei Ausfall Ersatz (Treasury.gov, NY Fed, Yahoo)
+        inv.vorladen(inv.CODES_BASIS)  # FRED parallel laden, bei Ausfall Ersatz (Treasury.gov, NY Fed, Yahoo)
     except Exception:
         pass
     kreditspread()
